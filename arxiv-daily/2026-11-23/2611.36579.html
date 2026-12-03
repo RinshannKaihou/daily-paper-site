@@ -1,0 +1,1045 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A Principled Architecture-Level Error Model for DRAM Read Disturbance — 2611.36579</title>
+<style>
+  :root{
+    --paper:#F5F2EA;
+    --card:#FCFAF5;
+    --ink:#191714;
+    --body:#3E3A33;
+    --muted:#6C675D;
+    --line:#DCD5C7;
+    --line-soft:#E8E2D6;
+    --accent:#A9471F;
+    --accent-deep:#8E3A17;
+    --accent-soft:#F1E1D7;
+    --caution:#7E2D22;
+    --caution-bg:#F4E5DF;
+    --caution-line:#D9B6AB;
+    --hero:#141311;
+    --hero-ink:#F2EDE2;
+    --hero-muted:#ACA396;
+    --hero-line:rgba(242,237,226,.16);
+    --hero-accent:#E08B5E;
+    --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  }
+
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0;
+    background:var(--paper);
+    color:var(--ink);
+    font-family:var(--sans);
+    font-size:16px;
+    line-height:1.65;
+    -webkit-font-smoothing:antialiased;
+    text-rendering:optimizeLegibility;
+  }
+  ::selection{background:var(--accent);color:#fff}
+  a{color:var(--accent);text-underline-offset:.18em;text-decoration-thickness:1px}
+  a:hover{color:var(--accent-deep)}
+  a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+  h1,h2,h3,p,ul,ol{margin-top:0}
+  .wrap{width:min(95vw,1100px);margin-inline:auto}
+  .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+
+  .skip{
+    position:fixed;left:16px;top:16px;z-index:200;
+    transform:translateY(-160%);
+    background:var(--ink);color:var(--hero-ink);
+    padding:.6rem .9rem;font-size:.8rem;
+  }
+  .skip:focus{transform:none}
+
+  .progress{
+    position:fixed;inset:0 0 auto 0;height:2px;z-index:120;
+    background:transparent;pointer-events:none;
+  }
+  .progress i{
+    display:block;height:100%;width:100%;
+    background:var(--hero-accent);
+    transform:scaleX(0);transform-origin:0 50%;
+  }
+
+  .jump{
+    position:fixed;left:16px;top:16px;z-index:100;
+    display:inline-flex;align-items:center;gap:.35rem;
+    background:var(--paper);
+    border:1px solid var(--line);
+    border-radius:999px;
+    padding:.42rem .82rem .46rem;
+    font-size:.76rem;
+    line-height:1;
+    color:var(--ink);
+    text-decoration:none;
+    box-shadow:0 1px 0 rgba(25,23,20,.06);
+  }
+  .jump:hover{color:var(--accent);border-color:#C9B9A7}
+
+  /* ---------- HERO ---------- */
+  .hero{
+    background:var(--hero);
+    color:var(--hero-ink);
+    padding:86px 0 108px;
+  }
+  .kicker{
+    display:flex;align-items:center;gap:.55rem;
+    margin:0 0 1.6rem;
+    font-family:var(--mono);
+    font-size:.68rem;
+    letter-spacing:.16em;
+    text-transform:uppercase;
+    color:var(--hero-muted);
+  }
+  .kicker::before{
+    content:"";width:7px;height:7px;background:var(--hero-accent);
+    flex:0 0 auto;
+  }
+  .hero h1{
+    max-width:25ch;
+    margin:0;
+    font-size:clamp(2.2rem,4.75vw,3.85rem);
+    line-height:1.04;
+    letter-spacing:-.035em;
+    font-weight:700;
+    color:var(--hero-ink);
+  }
+  .hero h1 .accent{color:var(--hero-accent)}
+  .hero-zh{
+    max-width:62ch;
+    margin:1.15rem 0 0;
+    font-size:clamp(.94rem,1.5vw,1.06rem);
+    line-height:1.8;
+    color:#C9C1B3;
+  }
+  .hero-meta{
+    margin-top:2.3rem;
+    padding-top:1.35rem;
+    border-top:1px solid var(--hero-line);
+    max-width:88ch;
+  }
+  .paper-title{
+    display:inline-block;
+    color:var(--hero-ink);
+    font-size:.98rem;
+    font-weight:600;
+    line-height:1.5;
+    text-decoration:underline;
+    text-decoration-color:rgba(224,139,94,.55);
+    text-decoration-thickness:1px;
+    text-underline-offset:.22em;
+  }
+  .paper-title:hover{color:var(--hero-accent);text-decoration-color:var(--hero-accent)}
+  .paper-title .ext{color:var(--hero-accent);font-weight:400;white-space:nowrap}
+  .byline{
+    margin:.65rem 0 0;
+    font-size:.8rem;
+    letter-spacing:.01em;
+    color:var(--hero-muted);
+  }
+  .byline .sep{padding:0 .45rem;color:#6E675D}
+  .chips{
+    display:flex;flex-wrap:wrap;gap:.4rem;
+    list-style:none;margin:.95rem 0 0;padding:0;
+  }
+  .chips li{
+    border:1px solid rgba(242,237,226,.24);
+    border-radius:999px;
+    padding:.2rem .58rem .24rem;
+    font-size:.69rem;
+    line-height:1.35;
+    letter-spacing:.02em;
+    color:#D6CEC0;
+  }
+
+  /* ---------- ASSET ROW ---------- */
+  .assets{
+    position:relative;z-index:2;
+    margin-top:-50px;
+    display:grid;
+    grid-template-columns:1.02fr 1fr 1.05fr;
+    gap:14px;
+    align-items:stretch;
+  }
+  .asset{
+    background:var(--card);
+    border:1px solid var(--line);
+    border-radius:2px;
+    padding:22px 23px 20px;
+    display:flex;flex-direction:column;
+    min-width:0;
+  }
+  .asset-label{
+    margin:0 0 .55rem;
+    font-family:var(--mono);
+    font-size:.64rem;
+    letter-spacing:.15em;
+    text-transform:uppercase;
+    color:var(--muted);
+  }
+  .metric{border-top:4px solid var(--accent)}
+  .metric .asset-label{color:var(--accent-deep)}
+  .metric-num{
+    margin:.05rem 0 .35rem;
+    font-size:clamp(3.5rem,6.3vw,5.15rem);
+    line-height:.88;
+    letter-spacing:-.055em;
+    font-weight:750;
+    font-variant-numeric:tabular-nums;
+    color:var(--accent);
+  }
+  .metric-num .pct{font-size:.48em;letter-spacing:-.02em;margin-left:.03em;vertical-align:.34em}
+  .metric-context{
+    margin:0;
+    font-size:.9rem;
+    line-height:1.5;
+    color:var(--body);
+  }
+  .metric-context b{color:var(--ink);font-weight:650}
+  .metric-compare{
+    margin:.6rem 0 0;
+    font-size:.75rem;
+    line-height:1.5;
+    color:var(--muted);
+    font-variant-numeric:tabular-nums;
+  }
+  .metric-foot{
+    margin:auto 0 0;
+    padding-top:.65rem;
+    font-size:.72rem;
+    line-height:1.45;
+    color:var(--muted);
+    border-top:1px dotted var(--line);
+  }
+
+  .why .why-text{
+    margin:.05rem 0 0;
+    font-size:1.02rem;
+    line-height:1.55;
+    color:var(--ink);
+    font-weight:520;
+  }
+  .why-zh{
+    margin:.7rem 0 0;
+    font-size:.8rem;
+    line-height:1.75;
+    color:var(--muted);
+  }
+
+  .edge{
+    background:var(--caution-bg);
+    border-color:var(--caution-line);
+    border-top:4px solid var(--caution);
+  }
+  .edge .asset-label{color:var(--caution)}
+  .edge-text{
+    margin:.05rem 0 0;
+    font-size:.95rem;
+    line-height:1.55;
+    color:#4A211A;
+  }
+  .edge-foot{
+    margin:auto 0 0;
+    padding-top:.65rem;
+    font-size:.74rem;
+    line-height:1.5;
+    color:#7A4A40;
+  }
+
+  /* ---------- SECTION HEADINGS ---------- */
+  .sec-head{
+    display:flex;align-items:center;gap:.75rem;
+    margin:44px 0 14px;
+  }
+  .sec-num{
+    font-family:var(--mono);
+    font-size:.68rem;
+    letter-spacing:.06em;
+    color:var(--accent);
+    padding-top:.1rem;
+  }
+  .sec-head h2{
+    margin:0;
+    font-size:1.12rem;
+    line-height:1.3;
+    letter-spacing:-.01em;
+    font-weight:700;
+    white-space:nowrap;
+  }
+  .sec-rule{flex:1 1 auto;height:1px;background:var(--line)}
+  .sec-head .sec-note{
+    font-size:.72rem;
+    color:var(--muted);
+    white-space:nowrap;
+  }
+
+  /* ---------- BODY GRID ---------- */
+  .grid-main{
+    display:grid;
+    grid-template-columns:5fr 7fr;
+    gap:16px;
+    align-items:start;
+  }
+  .card{
+    background:var(--card);
+    border:1px solid var(--line);
+    border-radius:2px;
+    padding:24px 25px 22px;
+    min-width:0;
+  }
+  .card h3{
+    margin:0 0 .7rem;
+    font-family:var(--mono);
+    font-size:.65rem;
+    letter-spacing:.13em;
+    text-transform:uppercase;
+    color:var(--muted);
+    font-weight:600;
+  }
+  .card h3 + p{margin-top:0}
+  .card p{font-size:.87rem;line-height:1.62;color:var(--body)}
+
+  .lede{
+    font-size:.9rem !important;
+    line-height:1.65 !important;
+    color:var(--ink) !important;
+    margin-bottom:1rem;
+  }
+
+  .flow{
+    display:flex;flex-wrap:wrap;align-items:center;gap:.35rem;
+    margin:0 0 1rem;
+    font-size:.7rem;
+    line-height:1.3;
+  }
+  .flow span{
+    border:1px solid var(--line);
+    background:#F4EFE4;
+    padding:.3rem .48rem .34rem;
+    color:var(--body);
+    white-space:nowrap;
+  }
+  .flow b{
+    color:var(--accent);
+    font-weight:600;
+    font-size:.75rem;
+    padding:0 .05rem;
+  }
+
+  .steps{
+    list-style:none;
+    margin:0;padding:0;
+  }
+  .steps li{
+    display:grid;
+    grid-template-columns:1.55rem 1fr;
+    gap:.55rem;
+    padding:.68rem 0;
+    border-top:1px solid var(--line-soft);
+  }
+  .steps li:first-child{border-top:0;padding-top:0}
+  .step-n{
+    font-family:var(--mono);
+    font-size:.63rem;
+    color:var(--accent);
+    padding-top:.22rem;
+    font-variant-numeric:tabular-nums;
+  }
+  .step-k{
+    display:block;
+    font-size:.87rem;
+    font-weight:650;
+    line-height:1.4;
+    color:var(--ink);
+  }
+  .steps p{
+    margin:.18rem 0 0;
+    font-size:.82rem;
+    line-height:1.58;
+    color:var(--body);
+  }
+  .steps code{
+    font-family:var(--mono);
+    font-size:.92em;
+    color:var(--accent-deep);
+  }
+
+  .cells{
+    display:grid;
+    grid-template-columns:repeat(3,1fr);
+    gap:6px;
+    margin:1rem 0 .2rem;
+  }
+  .cells div{
+    background:#F5F0E5;
+    border:1px solid var(--line);
+    border-top:2px solid rgba(169,71,31,.9);
+    padding:.45rem .5rem .5rem;
+    min-width:0;
+  }
+  .cells div:nth-child(2){border-top-color:rgba(169,71,31,.55)}
+  .cells div:nth-child(3){border-top-color:rgba(169,71,31,.24)}
+  .cells b{
+    display:block;
+    font-size:.74rem;
+    line-height:1.35;
+    color:var(--ink);
+  }
+  .cells span{
+    display:block;
+    margin-top:.1rem;
+    font-size:.65rem;
+    line-height:1.4;
+    color:var(--muted);
+  }
+
+  .fit-note{
+    margin:.95rem 0 0;
+    padding:.55rem .7rem .6rem;
+    background:var(--accent-soft);
+    border-left:2px solid var(--accent);
+    font-size:.75rem !important;
+    line-height:1.55 !important;
+    color:#4A2A1D !important;
+  }
+  .fit-note b{font-weight:650;color:var(--accent-deep)}
+
+  /* ---------- TABLES ---------- */
+  .table-wrap{overflow-x:auto;margin:0 0 .8rem}
+  table{
+    width:100%;
+    border-collapse:collapse;
+    font-size:.83rem;
+    line-height:1.4;
+    font-variant-numeric:tabular-nums;
+  }
+  caption{text-align:left}
+  th{
+    padding:.35rem 0 .42rem;
+    border-bottom:1px solid #C9C0B0;
+    text-align:left;
+    font-family:var(--mono);
+    font-size:.6rem;
+    font-weight:600;
+    letter-spacing:.09em;
+    text-transform:uppercase;
+    color:var(--muted);
+    white-space:nowrap;
+  }
+  td{
+    padding:.48rem 0;
+    border-bottom:1px solid var(--line-soft);
+    vertical-align:middle;
+    color:var(--body);
+  }
+  th.num,td.num{text-align:right;padding-left:1rem;white-space:nowrap}
+  tr.highlight td{background:#F7EDE6;color:var(--ink)}
+  tr.highlight td:first-child{font-weight:650}
+  tr.highlight td:first-child::before{
+    content:"";
+    display:inline-block;
+    width:5px;height:5px;
+    background:var(--accent);
+    margin-right:.45rem;
+    vertical-align:.14em;
+  }
+  td .neg{color:var(--caution);font-weight:600}
+  .tbl-note{
+    margin:-.2rem 0 1.3rem;
+    font-size:.71rem !important;
+    line-height:1.5 !important;
+    color:var(--muted) !important;
+  }
+  .tbl-note:last-child{margin-bottom:0}
+
+  .card h3.spaced{margin-top:1.55rem}
+
+  .cellbar{
+    display:flex;align-items:center;gap:.55rem;
+    min-width:150px;
+  }
+  .cellbar .track{
+    position:relative;
+    flex:1 1 auto;
+    height:7px;
+    background:#E9E3D7;
+    overflow:hidden;
+  }
+  .cellbar .fill{
+    display:block;
+    height:100%;
+    width:var(--w);
+    transform-origin:0 50%;
+    animation:grow .9s cubic-bezier(.2,.7,.2,1) both;
+  }
+  .cellbar .fill.ours{background:var(--accent)}
+  .cellbar .fill.other{background:#A99C87}
+  .cellbar .fill.bad{background:var(--caution)}
+  .cellbar em{
+    flex:0 0 3.1rem;
+    text-align:right;
+    font-style:normal;
+    font-family:var(--mono);
+    font-size:.72rem;
+    color:var(--ink);
+  }
+  @keyframes grow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+
+  .error-note{
+    margin:.4rem 0 0;
+    padding:.7rem .8rem .75rem;
+    border-left:3px solid var(--ink);
+    background:#F3EEE3;
+    font-size:.79rem;
+    line-height:1.58;
+    color:var(--body);
+  }
+  .error-note b{color:var(--ink);font-weight:650}
+
+  /* ---------- BOUNDARY STRIP ---------- */
+  .boundary{
+    display:grid;
+    grid-template-columns:1fr 1fr;
+    background:var(--card);
+    border:1px solid var(--line);
+    border-radius:2px;
+  }
+  .b-group{padding:22px 25px 21px;min-width:0}
+  .b-group + .b-group{border-left:1px solid var(--line)}
+  .b-title{
+    margin:0 0 .8rem;
+    font-family:var(--mono);
+    font-size:.62rem;
+    letter-spacing:.14em;
+    text-transform:uppercase;
+    color:var(--muted);
+  }
+  .b-facts{
+    display:grid;
+    grid-template-columns:1fr 1fr;
+    gap:14px;
+  }
+  .b-fact b{
+    display:block;
+    font-size:clamp(1.75rem,3.1vw,2.3rem);
+    line-height:1;
+    letter-spacing:-.045em;
+    font-weight:750;
+    color:var(--accent);
+    font-variant-numeric:tabular-nums;
+  }
+  .b-fact span{
+    display:block;
+    margin-top:.35rem;
+    font-size:.72rem;
+    line-height:1.45;
+    color:var(--muted);
+  }
+  .break .b-title{color:var(--caution)}
+  .break .b-fact b{color:var(--caution)}
+
+  /* ---------- ASSESSMENT ---------- */
+  .pair{
+    display:grid;
+    grid-template-columns:1fr 1fr;
+    gap:16px;
+  }
+  .pair .card{padding-top:20px}
+  .strengths{border-top:4px solid var(--accent)}
+  .limits{border-top:4px solid var(--caution);background:#FBF6F0}
+  .pair h3{display:flex;align-items:baseline;gap:.5rem}
+  .pair h3 .h3-tag{
+    font-family:var(--sans);
+    font-size:.66rem;
+    letter-spacing:0;
+    text-transform:none;
+    color:var(--muted);
+    font-weight:400;
+  }
+  .strengths h3{color:var(--accent-deep)}
+  .limits h3{color:var(--caution)}
+  .points{
+    list-style:none;
+    margin:0;padding:0;
+  }
+  .points li{
+    position:relative;
+    padding:.55rem 0 .55rem 1.25rem;
+    border-top:1px solid var(--line-soft);
+    font-size:.83rem;
+    line-height:1.58;
+    color:var(--body);
+  }
+  .points li:first-child{border-top:0;padding-top:0}
+  .points li::before{
+    position:absolute;left:0;top:.55rem;
+    font-family:var(--mono);
+    font-size:.8rem;
+    line-height:1.5;
+    color:var(--accent);
+  }
+  .points li:first-child::before{top:0}
+  .points li b{color:var(--ink);font-weight:650}
+  .strengths .points li::before{content:"+"}
+  .limits .points li::before{content:"–";color:var(--caution)}
+  .limits .points li{padding-left:1.15rem}
+
+  /* ---------- QUESTIONS ---------- */
+  .questions{
+    background:var(--card);
+    border:1px solid var(--line);
+    border-top:3px solid var(--ink);
+    border-radius:2px;
+    padding:22px 25px 24px;
+  }
+  .questions-top{
+    display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;
+    gap:.5rem 1rem;
+    margin-bottom:.8rem;
+  }
+  .questions-top h2{
+    margin:0;
+    font-size:1.02rem;
+    letter-spacing:-.01em;
+  }
+  .questions-top p{
+    margin:0;
+    font-size:.71rem;
+    color:var(--muted);
+  }
+  .q-grid{
+    display:grid;
+    grid-template-columns:1fr 1fr;
+    gap:0 26px;
+  }
+  .q{
+    display:grid;
+    grid-template-columns:1.35rem 1fr;
+    gap:.45rem;
+    padding:.65rem 0;
+    border-top:1px solid var(--line-soft);
+  }
+  .q-n{
+    font-family:var(--mono);
+    font-size:.62rem;
+    color:var(--accent);
+    padding-top:.2rem;
+  }
+  .q p{
+    margin:0;
+    font-size:.81rem;
+    line-height:1.55;
+    color:var(--body);
+  }
+  .q p b{color:var(--ink);font-weight:650}
+
+  /* ---------- FOOTER ---------- */
+  .footer{
+    display:flex;flex-wrap:wrap;align-items:baseline;gap:.6rem 1.25rem;
+    margin:48px auto 64px;
+    padding-top:18px;
+    border-top:1px solid var(--line);
+    font-size:.78rem;
+  }
+  .footer a{text-decoration:none;border-bottom:1px solid rgba(169,71,31,.35);padding-bottom:.06rem}
+  .footer a:hover{border-bottom-color:var(--accent)}
+  .foot-note{margin-left:auto;color:var(--muted);font-size:.72rem}
+
+  /* ---------- RESPONSIVE ---------- */
+  @media (max-width:960px){
+    .assets{grid-template-columns:1fr 1fr}
+    .metric{grid-column:1/-1}
+    .grid-main{grid-template-columns:1fr}
+    .b-facts{grid-template-columns:1fr 1fr}
+  }
+  @media (max-width:720px){
+    .hero{padding:74px 0 88px}
+    .hero h1{font-size:clamp(2rem,8.4vw,2.9rem);max-width:none}
+    .hero-zh{font-size:.92rem;line-height:1.8}
+    .hero-meta{margin-top:1.7rem}
+    .assets{grid-template-columns:1fr;margin-top:-34px;gap:10px}
+    .metric{grid-column:auto}
+    .asset{padding:19px 19px 18px}
+    .metric-num{font-size:clamp(3.3rem,17vw,4.6rem)}
+    .sec-head{margin-top:34px;gap:.55rem;flex-wrap:wrap}
+    .sec-head h2{font-size:1rem}
+    .sec-head .sec-note{width:100%;white-space:normal;padding-left:1.65rem}
+    .sec-rule{min-width:24px}
+    .card{padding:20px 19px 18px}
+    .boundary{grid-template-columns:1fr}
+    .b-group + .b-group{border-left:0;border-top:1px solid var(--line)}
+    .b-facts{grid-template-columns:1fr 1fr;gap:12px}
+    .pair{grid-template-columns:1fr}
+    .q-grid{grid-template-columns:1fr}
+    .q{padding:.55rem 0}
+    .questions{padding:20px 19px 20px}
+    .footer{margin-top:38px;margin-bottom:48px;gap:.55rem 1rem}
+    .foot-note{margin-left:0;width:100%}
+    .jump{left:10px;top:10px;font-size:.72rem;padding:.4rem .72rem .44rem}
+  }
+  @media (prefers-reduced-motion:reduce){
+    html{scroll-behavior:auto}
+    .cellbar .fill{animation:none}
+    *{transition:none !important}
+  }
+  @media print{
+    body{background:#fff}
+    .progress,.jump,.skip{display:none}
+    .hero{background:#fff;color:#000;padding:24px 0 24px}
+    .hero h1,.hero h1 .accent,.paper-title{color:#000}
+    .hero-zh,.byline,.kicker{color:#444}
+    .chips li{color:#333;border-color:#999}
+    .assets{margin-top:16px}
+    .asset,.card,.questions,.boundary{break-inside:avoid}
+  }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="progress" aria-hidden="true"><i id="progress"></i></div>
+<nav class="jump" aria-label="Back to digest"><a href="./index.html" style="color:inherit;text-decoration:none">↩ This week's digest</a></nav>
+
+<header class="hero">
+  <div class="wrap">
+    <p class="kicker">Paper dashboard · DRAM reliability</p>
+    <h1>A <span class="accent">three-cell-type</span>, device-grounded model predicts DRAM read-disturbance thresholds far better than activation-count heuristics.</h1>
+    <p class="hero-zh">把受害行抽象为三类陷阱格子，用器件机制驱动架构级读扰动预测。</p>
+
+    <div class="hero-meta">
+      <a class="paper-title" href="https://arxiv.org/abs/2611.36579" target="_blank" rel="noopener">
+        A Principled Architecture-Level Error Model for Understanding, Evaluating, and Mitigating DRAM Read Disturbance <span class="ext">↗</span>
+      </a>
+      <p class="byline">
+        Haocong Luo, Zhaoqiang Bai, Ataberk Olgun, İsmail Emir Yüksel, et al.
+        <span class="sep">·</span> 23 Nov 2026
+        <span class="sep">·</span> arXiv 2611.36579
+      </p>
+      <ul class="chips" aria-label="Topics">
+        <li>DRAM</li>
+        <li>read disturbance</li>
+        <li>RowHammer</li>
+        <li>error modeling</li>
+        <li>silent data corruption</li>
+      </ul>
+    </div>
+  </div>
+</header>
+
+<main id="main" class="wrap">
+
+  <!-- ASSETS -->
+  <section class="assets" aria-label="Key assets from the paper">
+    <article class="asset metric">
+      <p class="asset-label">Key metric · held-out agreement</p>
+      <p class="metric-num">94.4<span class="pct">%</span></p>
+      <p class="metric-context">of held-out HC<sub>first</sub> predictions land inside the paper's <b>±15%</b> agreement band, with <b>5.4%</b> median error.</p>
+      <p class="metric-compare">Mitigation benchmark: ImPress 69.3% · DSAC 71.2% · published-α ImPress 33.5%</p>
+      <p class="metric-foot">24 DDR4 modules from 5 vendors + 1 HBM2 stack · 178 held-out measurements per unit</p>
+    </article>
+
+    <article class="asset why">
+      <p class="asset-label">Why this matters</p>
+      <p class="why-text">Gives silent-data-corruption work a measured HC<sub>first</sub> model across timing and data patterns, plus a method for constraining architecture models with device physics.</p>
+      <p class="why-zh">为静默数据损坏评估提供可测量的 HC<sub>first</sub> 模型，并把器件物理约束带进架构级仿真。</p>
+    </article>
+
+    <article class="asset edge">
+      <p class="asset-label">Critical edge</p>
+      <p class="edge-text">The headline 94.4% is agreement inside a ±15% band the authors calibrated themselves; transfer to an uncharacterized DIMM collapses to 55.5%.</p>
+      <p class="edge-foot">Per-module fitting — 15 parameters against 72 conditions — is mandatory, not optional.</p>
+    </article>
+  </section>
+
+  <!-- 01 MECHANISM + 02 EVIDENCE -->
+  <div class="sec-head">
+    <span class="sec-num">01</span>
+    <h2>Mechanism</h2>
+    <span class="sec-rule" aria-hidden="true"></span>
+    <span class="sec-note">command trace → trap state → first flip</span>
+  </div>
+
+  <div class="grid-main">
+    <section class="card" aria-labelledby="how-title">
+      <h3 id="how-title">How the model works</h3>
+      <p class="lede">Instead of counting activations in a refresh window, the model accumulates trap charge over the opening and closing of neighboring (NWL) and passing (PWL) wordlines.</p>
+
+      <div class="flow" aria-label="Model pipeline">
+        <span>ACT/PRE trace</span><b aria-hidden="true">→</b><span>NWL / PWL events</span><b aria-hidden="true">→</b><span>trap state</span><b aria-hidden="true">→</b><span>HC<sub>first</sub></span>
+      </div>
+
+      <ol class="steps">
+        <li>
+          <span class="step-n">01</span>
+          <div>
+            <span class="step-k">Translate commands to events</span>
+            <p>A timestamped DRAM trace is mapped through the module's reverse-engineered row mapping and true/anti-cell topology into four events per victim cell: NWL open, NWL close, PWL open, PWL close.</p>
+          </div>
+        </li>
+        <li>
+          <span class="step-n">02</span>
+          <div>
+            <span class="step-k">Update the trap state</span>
+            <p>Twelve log-spaced traps per side capture charge at rate <code>1/τ</code> and emit at <code>1/(ετ)</code>. Field steering <code>F<sub>ρ</sub></code>, a bitline-data gain, and a SAMD drift term shape the accumulated disturbance.</p>
+          </div>
+        </li>
+        <li>
+          <span class="step-n">03</span>
+          <div>
+            <span class="step-k">Detect the first flip</span>
+            <p>A cell fails when <code>|D| ≥ θ</code> at readout. The earliest failing cell type sets HC<sub>first</sub>; transient crossings do not count.</p>
+          </div>
+        </li>
+      </ol>
+
+      <div class="cells" aria-label="Three victim-cell types">
+        <div><b>tail-NWL</b><span>first 1→0 flips</span></div>
+        <div><b>tail-PWL</b><span>first 0→1 flips</span></div>
+        <div><b>bulk</b><span>RowPress at long t<sub>AggON</sub></span></div>
+      </div>
+
+      <p class="fit-note"><b>Fit once, then freeze.</b> 15 parameters per module against 72 conditions (3 access patterns × 4 data patterns × timing sweeps); 178 held-out measurements per unit.</p>
+    </section>
+
+    <section class="card" aria-labelledby="evidence-title">
+      <h3 id="evidence-title">What the silicon says</h3>
+
+      <div class="table-wrap">
+        <table>
+          <caption class="sr-only">Held-out agreement by validation axis</caption>
+          <thead>
+            <tr>
+              <th scope="col">Held-out setting</th>
+              <th scope="col" class="num">In ±15% band</th>
+              <th scope="col" class="num">Median error</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="highlight">
+              <td>All held-out, DDR4</td>
+              <td class="num">94.4%</td>
+              <td class="num">5.4%</td>
+            </tr>
+            <tr>
+              <td>HBM2 stack</td>
+              <td class="num">93.8%</td>
+              <td class="num">5.1%</td>
+            </tr>
+            <tr>
+              <td>New rows</td>
+              <td class="num">95.0%</td>
+              <td class="num">—</td>
+            </tr>
+            <tr>
+              <td>New timings</td>
+              <td class="num">94.7%</td>
+              <td class="num">—</td>
+            </tr>
+            <tr>
+              <td>Both new</td>
+              <td class="num">93.4%</td>
+              <td class="num">—</td>
+            </tr>
+            <tr>
+              <td>Beyond fitted timing range</td>
+              <td class="num">95.9%</td>
+              <td class="num">—</td>
+            </tr>
+            <tr>
+              <td>Long t<sub>AggON</sub> × long t<sub>AggOFF</sub></td>
+              <td class="num">75.9%</td>
+              <td class="num"><span class="neg">+12.2% bias</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="tbl-note">Agreement is the 95% CI of the measured median widened by τ = 0.055, roughly ±15% at the median standard error.</p>
+
+      <h3 class="spaced">Against RowPress mitigation models</h3>
+      <div class="table-wrap">
+        <table>
+          <caption class="sr-only">Agreement of HC-first prediction models on 2,835 tAggON sweep points</caption>
+          <thead>
+            <tr>
+              <th scope="col">Model</th>
+              <th scope="col">In ±15% band</th>
+              <th scope="col" class="num">Median error</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>This model</td>
+              <td>
+                <div class="cellbar"><span class="track"><i class="fill ours" style="--w:95.0%"></i></span><em>95.0%</em></div>
+              </td>
+              <td class="num">5.5%</td>
+            </tr>
+            <tr>
+              <td>DSAC</td>
+              <td>
+                <div class="cellbar"><span class="track"><i class="fill other" style="--w:71.2%"></i></span><em>71.2%</em></div>
+              </td>
+              <td class="num">11.5%</td>
+            </tr>
+            <tr>
+              <td>ImPress, fitted α</td>
+              <td>
+                <div class="cellbar"><span class="track"><i class="fill other" style="--w:69.3%"></i></span><em>69.3%</em></div>
+              </td>
+              <td class="num">11.9%</td>
+            </tr>
+            <tr>
+              <td>ImPress, α = 0.48</td>
+              <td>
+                <div class="cellbar"><span class="track"><i class="fill bad" style="--w:33.5%"></i></span><em>33.5%</em></div>
+              </td>
+              <td class="num">47.2%</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="tbl-note">2,835 validation measurements of t<sub>AggON</sub> sweeps; not the same 178-per-unit set as the table above.</p>
+
+      <p class="error-note"><b>Errors point both ways.</b> Published-α ImPress under-predicts the activations a chip needs by 76.7–89.5% at t<sub>AggON</sub> = 1–3 µs; DSAC over-predicts by 64.6–321.9% at 5–7 µs. A mitigation configured from either curve acts at the wrong time.</p>
+    </section>
+  </div>
+
+  <!-- 03 BOUNDARIES -->
+  <div class="sec-head">
+    <span class="sec-num">02</span>
+    <h2>Boundaries</h2>
+    <span class="sec-rule" aria-hidden="true"></span>
+    <span class="sec-note">where the structure holds — and where it does not</span>
+  </div>
+
+  <section class="boundary" aria-label="Where the model holds and breaks">
+    <div class="b-group">
+      <p class="b-title">Where it holds</p>
+      <div class="b-facts">
+        <div class="b-fact">
+          <b>93.8%</b>
+          <span>HBM2 stack agreement, 5.1% median error</span>
+        </div>
+        <div class="b-fact">
+          <b>95.9%</b>
+          <span>at timings beyond the fitted range, e.g. t<sub>AggOFF</sub> = 340.5 ns</span>
+        </div>
+      </div>
+    </div>
+    <div class="b-group break">
+      <p class="b-title">Where it breaks</p>
+      <div class="b-facts">
+        <div class="b-fact">
+          <b>54.0%</b>
+          <span>one-cell-type ablation, 25.8% median error</span>
+        </div>
+        <div class="b-fact">
+          <b>55.5%</b>
+          <span>cross-module transfer with only the scale s refitted</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04 ASSESSMENT -->
+  <div class="sec-head">
+    <span class="sec-num">03</span>
+    <h2>Assessment</h2>
+    <span class="sec-rule" aria-hidden="true"></span>
+    <span class="sec-note">what the evidence buys, and what it leaves out</span>
+  </div>
+
+  <div class="pair">
+    <section class="card strengths" aria-labelledby="strengths-title">
+      <h3 id="strengths-title">Strengths <span class="h3-tag">the case for the structure</span></h3>
+      <ul class="points">
+        <li><b>Right abstraction level.</b> Three cell types are physically motivated, cheap enough for cycle-level simulation, and vindicated by a 40-point ablation gap.</li>
+        <li><b>Genuinely out-of-sample.</b> Parameters are frozen before testing along three independent axes: new rows, new timings, and both.</li>
+        <li><b>Broad silicon.</b> 24 modules from five vendors (including CXMT), 4–16 Gb densities, multiple die revisions, plus HBM2 on a different host platform.</li>
+        <li><b>Honest about failure.</b> The long-t<sub>AggON</sub>/long-t<sub>AggOFF</sub> regime and the HBM2 conservative bias are reported with numbers, not buried.</li>
+        <li><b>Reusable by design.</b> Open model, complete parameter table, and a working gem5 + Ramulator 2 integration path.</li>
+      </ul>
+    </section>
+
+    <section class="card limits" aria-labelledby="limits-title">
+      <h3 id="limits-title">Limitations <span class="h3-tag">the bill for the accuracy</span></h3>
+      <ul class="points">
+        <li><b>Per-module characterization.</b> 72 conditions and 15 parameters per module; transfer collapses to 55.5%, so an unseen DIMM is not covered.</li>
+        <li><b>No temperature or time.</b> Temperature, temporal drift (Variable Read Disturbance), and per-row spread are all excluded by construction.</li>
+        <li><b>Narrow technology coverage.</b> DDR4 plus one HBM2 stack only; no DDR5, HBM3, LPDDR5, or on-die-ECC parts.</li>
+        <li><b>Conservative where it matters.</b> When both timings are long, it over-predicts HC<sub>first</sub> by 12.2% on average — up to 39–40% on HBM2.</li>
+        <li><b>No mechanism ablation or end-to-end test.</b> The four mechanisms are never isolated, and no refresh-overhead or performance result is reported.</li>
+      </ul>
+    </section>
+  </div>
+
+  <!-- 05 QUESTIONS -->
+  <div class="sec-head">
+    <span class="sec-num">04</span>
+    <h2>Open questions</h2>
+    <span class="sec-rule" aria-hidden="true"></span>
+    <span class="sec-note">selected from the paper's seven</span>
+  </div>
+
+  <section class="questions" aria-labelledby="q-title">
+    <div class="questions-top">
+      <h2 id="q-title">Questions for further exploration</h2>
+      <p>What the next experiment should isolate</p>
+    </div>
+    <div class="q-grid">
+      <div class="q">
+        <span class="q-n">01</span>
+        <p><b>Does 94.4% survive a fixed 10% tolerance?</b> The reported band is calibrated from the same measurements, so an independent, tighter threshold would test the tail behavior that worst-case estimates depend on.</p>
+      </div>
+      <div class="q">
+        <span class="q-n">02</span>
+        <p><b>What does better prediction buy at iso-overhead?</b> No refresh cost, false-positive rate, or performance number is reported for a mitigation configured with this model.</p>
+      </div>
+      <div class="q">
+        <span class="q-n">03</span>
+        <p><b>Can the 15 parameters come from die metadata?</b> Density, revision, vendor, and date code across 24 modules might replace per-module measurement — or prove it irreducible.</p>
+      </div>
+      <div class="q">
+        <span class="q-n">04</span>
+        <p><b>Which mechanism drives the long-ON × long-OFF bias?</b> A joint timing sweep during fitting would separate a missing interaction term from missing physics.</p>
+      </div>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <a href="./2611.36579.md">↗ Markdown source</a>
+    <a href="https://arxiv.org/abs/2611.36579" target="_blank" rel="noopener">arXiv abstract</a>
+    <a href="./index.html">↩ This week's digest</a>
+    <span class="foot-note">Single-file dashboard · 2611.36579</span>
+  </footer>
+</main>
+
+<script>
+  (function () {
+    var bar = document.getElementById('progress');
+    if (!bar) return;
+    var ticking = false;
+    function update() {
+      var doc = document.documentElement;
+      var max = doc.scrollHeight - doc.clientHeight;
+      var p = max > 0 ? doc.scrollTop / max : 0;
+      bar.style.transform = 'scaleX(' + p.toFixed(4) + ')';
+      ticking = false;
+    }
+    function request() {
+      if (!ticking) {
+        ticking = true;
+        window.requestAnimationFrame(update);
+      }
+    }
+    window.addEventListener('scroll', request, { passive: true });
+    window.addEventListener('resize', request);
+    update();
+  })();
+</script>
+</body>
+</html>

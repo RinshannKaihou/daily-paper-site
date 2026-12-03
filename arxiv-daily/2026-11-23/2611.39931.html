@@ -1,0 +1,891 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SparseWafer: the missing speedup is multicast backpressure · 2611.39931</title>
+<style>
+  :root{
+    color-scheme: light;
+    --paper:#faf8f3;
+    --card:#fffefb;
+    --ink:#15181c;
+    --ink-2:#3f464e;
+    --muted:#697077;
+    --rule:#e4dfd5;
+    --rule-strong:#cfc8bb;
+    --accent:#a4471b;
+    --accent-ink:#7d3412;
+    --accent-soft:#f5e9e1;
+    --accent-wash:#fbf6f1;
+    --caution:#8d2f30;
+    --caution-ink:#6f2425;
+    --caution-soft:#f8ecea;
+    --caution-rule:#e7cfcc;
+    --maxw:1100px;
+  }
+
+  *{box-sizing:border-box}
+
+  html{scroll-behavior:smooth}
+
+  body{
+    margin:0;
+    background:var(--paper);
+    color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",
+      "PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    font-size:15px;
+    line-height:1.68;
+    -webkit-font-smoothing:antialiased;
+    text-rendering:optimizeLegibility;
+  }
+
+  ::selection{background:var(--accent-soft)}
+
+  a{color:var(--accent-ink);text-decoration:none}
+  a:hover{text-decoration:underline;text-underline-offset:3px}
+  a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+
+  .progress{
+    position:fixed;
+    inset:0 auto auto 0;
+    width:100%;
+    height:2px;
+    background:var(--accent);
+    transform:scaleX(0);
+    transform-origin:0 50%;
+    z-index:60;
+  }
+
+  .backlink{
+    position:fixed;
+    top:14px;
+    left:14px;
+    z-index:70;
+    display:inline-flex;
+    align-items:center;
+    gap:6px;
+    padding:6px 11px;
+    background:var(--card);
+    border:1px solid var(--rule-strong);
+    border-radius:2px;
+    font-size:12px;
+    font-weight:600;
+    letter-spacing:.01em;
+    color:var(--ink-2);
+    box-shadow:0 1px 0 rgba(0,0,0,.03);
+  }
+  .backlink:hover{
+    text-decoration:none;
+    color:var(--accent-ink);
+    border-color:var(--accent);
+  }
+
+  .wrap{
+    width:min(95vw, var(--maxw));
+    margin-inline:auto;
+    padding:104px 0 48px;
+  }
+
+  /* ---------- hero ---------- */
+
+  .hero{padding-bottom:26px;border-bottom:1px solid var(--rule-strong)}
+
+  .kicker{
+    margin:0;
+    font-size:10.5px;
+    font-weight:700;
+    letter-spacing:.15em;
+    text-transform:uppercase;
+    color:var(--accent-ink);
+  }
+  .kicker span{color:var(--muted);font-weight:600}
+
+  .finding{
+    margin:14px 0 10px;
+    font-family:ui-serif,Georgia,"Iowan Old Style","Times New Roman","Songti SC",serif;
+    font-weight:600;
+    font-size:clamp(2.05rem, 4.9vw, 3.65rem);
+    line-height:1.09;
+    letter-spacing:-.018em;
+    text-wrap:balance;
+  }
+  .finding em{font-style:normal;color:var(--accent)}
+
+  .finding-zh{
+    margin:0 0 22px;
+    font-size:12.5px;
+    line-height:1.7;
+    color:var(--muted);
+    letter-spacing:.02em;
+  }
+
+  .papertitle{
+    margin:0 0 8px;
+    font-size:15px;
+    font-weight:600;
+    line-height:1.5;
+  }
+  .papertitle a{
+    color:var(--ink-2);
+    border-bottom:1px solid var(--rule-strong);
+  }
+  .papertitle a:hover{color:var(--accent-ink);border-color:var(--accent);text-decoration:none}
+
+  .meta{
+    margin:0 0 14px;
+    font-size:12.5px;
+    color:var(--muted);
+    display:flex;
+    flex-wrap:wrap;
+    align-items:baseline;
+    gap:4px 10px;
+  }
+  .meta .sep{color:var(--rule-strong)}
+
+  .chips{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:0;padding:0}
+  .chips li{
+    font-size:10px;
+    letter-spacing:.08em;
+    text-transform:uppercase;
+    color:var(--muted);
+    background:#fff;
+    border:1px solid var(--rule);
+    border-radius:2px;
+    padding:3px 8px;
+    line-height:1.6;
+  }
+
+  /* ---------- cards ---------- */
+
+  .card{
+    background:var(--card);
+    border:1px solid var(--rule);
+    border-radius:3px;
+    padding:22px;
+  }
+
+  .label{
+    margin:0 0 10px;
+    font-size:10px;
+    font-weight:700;
+    letter-spacing:.14em;
+    text-transform:uppercase;
+    color:var(--accent-ink);
+  }
+  .label.muted{color:var(--muted)}
+  .label.caution{color:var(--caution)}
+
+  .eyebrow{
+    margin:0 0 4px;
+    font-size:10px;
+    font-weight:700;
+    letter-spacing:.14em;
+    text-transform:uppercase;
+    color:var(--muted);
+  }
+
+  /* ---------- asset row ---------- */
+
+  .assets{
+    display:grid;
+    grid-template-columns:1.12fr .94fr 1.04fr;
+    gap:16px;
+    margin:24px 0 16px;
+  }
+
+  .card.metric{
+    border-top:3px solid var(--accent);
+    position:relative;
+    overflow:hidden;
+  }
+  .metric .num{
+    margin:0;
+    font-family:ui-serif,Georgia,"Times New Roman",serif;
+    font-size:clamp(3.3rem, 6.2vw, 4.8rem);
+    font-weight:600;
+    line-height:.92;
+    letter-spacing:-.035em;
+    color:var(--accent);
+    display:flex;
+    align-items:baseline;
+    gap:3px;
+  }
+  .metric .num small{
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+    font-size:.3em;
+    font-weight:650;
+    letter-spacing:0;
+    color:var(--accent-ink);
+  }
+  .metric .context{
+    position:relative;
+    margin:12px 0 0;
+    font-size:13px;
+    line-height:1.6;
+    color:var(--ink-2);
+    max-width:36ch;
+  }
+  .metric .foot{
+    margin:10px 0 0;
+    font-size:11px;
+    color:var(--muted);
+    border-top:1px solid var(--rule);
+    padding-top:8px;
+  }
+  .wafer{
+    position:absolute;
+    top:14px;
+    right:14px;
+    width:76px;
+    height:76px;
+    color:var(--accent);
+    opacity:.28;
+    pointer-events:none;
+  }
+
+  .card.why{border-top:3px solid var(--rule-strong)}
+  .why p.body{
+    margin:0;
+    font-size:16px;
+    line-height:1.5;
+    letter-spacing:-.005em;
+    color:var(--ink);
+  }
+  .why p.body b{color:var(--accent-ink);font-weight:650}
+  .why .tail{
+    margin:12px 0 0;
+    font-size:11.5px;
+    color:var(--muted);
+  }
+
+  .card.edge{
+    background:var(--caution-soft);
+    border-color:var(--caution-rule);
+    border-top:3px solid var(--caution);
+  }
+  .edge p.body{
+    margin:0;
+    font-size:13.5px;
+    line-height:1.62;
+    color:#5e2424;
+  }
+  .edge p.body strong{color:var(--caution-ink)}
+
+  /* ---------- methodology ---------- */
+
+  .section{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px}
+  .method,.results{grid-column:1 / -1}
+  .results .lede{margin-bottom:0}
+
+  .card h2{
+    margin:0 0 8px;
+    font-size:clamp(1.2rem, 2vw, 1.48rem);
+    line-height:1.28;
+    letter-spacing:-.012em;
+    font-weight:650;
+  }
+
+  .lede{
+    margin:0;
+    max-width:82ch;
+    font-size:14.5px;
+    line-height:1.7;
+    color:var(--ink-2);
+  }
+  .lede b{color:var(--ink);font-weight:650}
+
+  .verdicts{
+    display:grid;
+    grid-template-columns:repeat(3,1fr);
+    gap:12px;
+    margin:18px 0 20px;
+  }
+  .verdict{
+    border:1px solid var(--rule);
+    border-radius:2px;
+    background:#fdfbf7;
+    padding:10px 12px;
+  }
+  .verdict .tag{
+    margin:0;
+    display:flex;
+    align-items:center;
+    gap:6px;
+    font-size:9.5px;
+    font-weight:700;
+    letter-spacing:.1em;
+    text-transform:uppercase;
+    color:var(--muted);
+  }
+  .verdict .tag::before{content:"✕";font-size:9px;line-height:1}
+  .verdict .v-note{
+    margin:5px 0 0;
+    font-size:12.5px;
+    line-height:1.55;
+    color:var(--ink-2);
+  }
+  .verdict.cause{
+    border-color:var(--accent);
+    background:var(--accent-soft);
+  }
+  .verdict.cause .tag{color:var(--accent-ink)}
+  .verdict.cause .tag::before{content:"●";color:var(--accent);font-size:8px}
+
+  .steps{
+    display:grid;
+    grid-template-columns:repeat(3,1fr);
+    gap:24px;
+    margin-top:4px;
+  }
+  .step{border-top:2px solid var(--rule-strong);padding-top:11px}
+  .step .n{
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    font-size:10.5px;
+    letter-spacing:.12em;
+    color:var(--accent);
+  }
+  .step h3{
+    margin:5px 0 6px;
+    font-size:13.5px;
+    line-height:1.4;
+    font-weight:650;
+    letter-spacing:.002em;
+  }
+  .step p{margin:0;font-size:13px;line-height:1.62;color:var(--ink-2)}
+
+  .prop{
+    margin:18px 0 0;
+    border-left:3px solid var(--accent);
+    background:var(--accent-wash);
+    padding:11px 14px;
+    font-size:12.5px;
+    line-height:1.62;
+    color:var(--ink-2);
+  }
+  .prop b{color:var(--accent-ink);letter-spacing:.02em}
+
+  /* ---------- results ---------- */
+
+  .results-grid{
+    display:grid;
+    grid-template-columns:.92fr 1.08fr;
+    gap:30px;
+    align-items:start;
+  }
+
+  .bars{display:flex;flex-direction:column;gap:15px;margin:18px 0 10px}
+  .bar-head{
+    display:flex;
+    justify-content:space-between;
+    align-items:baseline;
+    gap:12px;
+    font-size:12px;
+    color:var(--ink-2);
+  }
+  .bar-head b{
+    font-size:13px;
+    font-variant-numeric:tabular-nums;
+    color:var(--ink);
+    letter-spacing:-.01em;
+  }
+  .track{
+    height:13px;
+    margin-top:6px;
+    background:#efeae1;
+    border:1px solid var(--rule);
+    border-radius:1px;
+    overflow:hidden;
+  }
+  .track i{display:block;height:100%;background:#8d949b}
+  .bar.density .track i{background:#c6bfb2}
+  .bar.striped .track i{background:#6f767d}
+  .bar.cyclic .track i{background:var(--accent)}
+  .bar.cyclic .bar-head b{color:var(--accent-ink)}
+
+  .bars-note{
+    margin:4px 0 0;
+    font-size:12px;
+    line-height:1.6;
+    color:var(--muted);
+  }
+  .bars-note b{color:var(--ink-2);font-weight:650}
+
+  .honest{
+    margin:18px 0 0;
+    border:1px solid var(--rule-strong);
+    border-left:3px solid var(--accent);
+    background:var(--accent-wash);
+    padding:11px 13px;
+    font-size:12.5px;
+    line-height:1.62;
+    color:var(--ink-2);
+  }
+  .honest b{display:block;margin-bottom:3px;color:var(--accent-ink);font-size:10px;letter-spacing:.12em;text-transform:uppercase}
+
+  .mini-label{
+    margin:20px 0 2px;
+    font-size:10px;
+    font-weight:700;
+    letter-spacing:.12em;
+    text-transform:uppercase;
+    color:var(--muted);
+  }
+
+  .acc{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;gap:7px}
+  .acc li{
+    font-size:12.5px;
+    line-height:1.55;
+    color:var(--ink-2);
+    padding-left:12px;
+    border-left:1px solid var(--rule);
+  }
+  .acc b{color:var(--ink);font-weight:650}
+
+  .table-wrap{overflow-x:auto}
+  table{
+    width:100%;
+    border-collapse:collapse;
+    margin:6px 0 0;
+    font-size:12.5px;
+    line-height:1.5;
+  }
+  th{
+    text-align:left;
+    padding:6px 8px;
+    font-size:9.5px;
+    font-weight:700;
+    letter-spacing:.1em;
+    text-transform:uppercase;
+    color:var(--muted);
+    border-bottom:1px solid var(--ink);
+    vertical-align:bottom;
+  }
+  td{
+    padding:8px;
+    border-bottom:1px solid var(--rule);
+    vertical-align:top;
+    color:var(--ink-2);
+  }
+  td.metric-cell{
+    color:var(--ink);
+    font-variant-numeric:tabular-nums;
+    font-weight:600;
+    white-space:nowrap;
+  }
+  th.hi,td.hi{background:var(--accent-soft)}
+  th.hi{color:var(--accent-ink)}
+  td.hi.metric-cell{color:var(--accent-ink)}
+  .tbl-note{margin:8px 0 0;font-size:11px;line-height:1.6;color:var(--muted)}
+
+  /* ---------- strengths / limitations ---------- */
+
+  .panels{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px}
+
+  .panel ul{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:10px}
+  .panel li{
+    position:relative;
+    padding-left:17px;
+    font-size:13px;
+    line-height:1.6;
+    color:var(--ink-2);
+  }
+  .panel li::before{
+    content:"";
+    position:absolute;
+    left:0;
+    top:.6em;
+    width:6px;
+    height:6px;
+    background:var(--accent);
+  }
+  .panel.limits li::before{background:var(--caution)}
+  .panel.limits .eyebrow{color:var(--caution)}
+  .panel li b{color:var(--ink);font-weight:650}
+  .panel .foot{
+    margin:14px 0 0;
+    padding-top:10px;
+    border-top:1px solid var(--rule);
+    font-size:11.5px;
+    color:var(--muted);
+  }
+  .limits h2{color:var(--ink)}
+
+  /* ---------- questions ---------- */
+
+  .questions{margin-bottom:0}
+  .q-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px 28px;margin-top:12px}
+  .q{
+    display:grid;
+    grid-template-columns:24px 1fr;
+    gap:9px;
+    padding-top:10px;
+    border-top:1px solid var(--rule);
+    font-size:13px;
+    line-height:1.58;
+    color:var(--ink-2);
+  }
+  .q b{
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    font-size:10.5px;
+    font-weight:600;
+    color:var(--accent);
+    padding-top:2px;
+  }
+
+  /* ---------- footer ---------- */
+
+  footer{
+    display:flex;
+    justify-content:space-between;
+    align-items:baseline;
+    flex-wrap:wrap;
+    gap:10px 20px;
+    margin-top:26px;
+    padding-top:14px;
+    border-top:1px solid var(--rule-strong);
+    font-size:11.5px;
+    color:var(--muted);
+    line-height:1.7;
+  }
+  footer .src{font-weight:650;font-size:12.5px}
+  footer .src span{color:var(--rule-strong);font-weight:400}
+  footer p{margin:0}
+
+  /* ---------- responsive ---------- */
+
+  @media (max-width:960px){
+    .assets{grid-template-columns:1fr 1fr}
+    .card.metric{grid-column:1 / -1}
+    .wafer{width:92px;height:92px;top:18px;right:18px}
+    .results-grid{grid-template-columns:1fr;gap:22px}
+  }
+
+  @media (max-width:720px){
+    body{font-size:14.5px}
+    .wrap{width:min(92vw, var(--maxw));padding:74px 0 36px}
+    .backlink{font-size:11px;padding:5px 9px;top:10px;left:10px}
+
+    .finding{font-size:clamp(1.9rem, 8.4vw, 2.6rem);line-height:1.12}
+    .finding-zh{font-size:12px}
+    .meta{font-size:11.5px}
+
+    .assets,
+    .verdicts,
+    .steps,
+    .panels,
+    .q-grid{grid-template-columns:1fr}
+    .method{grid-column:auto}
+    .wafer{display:none}
+
+    .card{padding:18px}
+    .verdicts{gap:8px;margin:16px 0}
+    .steps{gap:14px}
+    .step{border-top-width:1px;padding-top:9px}
+    .step .n{font-size:10px}
+  }
+
+  @media (prefers-reduced-motion:reduce){
+    html{scroll-behavior:auto}
+  }
+</style>
+</head>
+<body>
+
+<div class="progress" id="progress" aria-hidden="true"></div>
+<a class="backlink" href="./index.html">↩ This week's digest</a>
+
+<main class="wrap">
+
+  <!-- ================= HERO ================= -->
+  <header class="hero">
+    <p class="kicker">Wafer-scale inference <span>· arXiv 2611.39931 · 2026-11-23</span></p>
+
+    <h1 class="finding">Sparse prefill loses its speedup to multicast backpressure, not to arithmetic — so fix <em>placement</em>, not masks.</h1>
+
+    <p class="finding-zh">稀疏 prefill 的加速瓶颈是组播背压，不是算力；该修的是放置，不是掩码。</p>
+
+    <p class="papertitle">
+      <a href="https://arxiv.org/abs/2611.39931" target="_blank" rel="noopener">SparseWafer: Fast Dynamic Sparse Prefill on a Wafer-Scale Accelerator</a>
+    </p>
+
+    <p class="meta">
+      <span>Jianchang Su, Yifan Zhang, Wei Zhang</span>
+      <span class="sep">/</span>
+      <span>University of Connecticut</span>
+      <span class="sep">/</span>
+      <span>2026-11-23</span>
+    </p>
+
+    <ul class="chips">
+      <li>Wafer-scale</li>
+      <li>Sparse attention</li>
+      <li>Multicast backpressure</li>
+      <li>Long-context prefill</li>
+      <li>Cerebras WSE-3</li>
+    </ul>
+  </header>
+
+  <!-- ================= ASSETS ================= -->
+  <section class="assets" aria-label="Key assets">
+
+    <article class="card metric">
+      <p class="label">Key metric</p>
+      <p class="num">1.90<small>×</small></p>
+      <p class="context">Top of the 1.47–1.90× range over dense prefill, at 256K on Qwen3-30B-A3B. Striped sparse placement reached only 1.13–1.35×.</p>
+      <p class="foot">Modeled at the lower calibration end, not measured on silicon.</p>
+      <svg class="wafer" viewBox="0 0 84 84" aria-hidden="true">
+        <defs>
+          <pattern id="waferDots" width="10.5" height="10.5" patternUnits="userSpaceOnUse">
+            <circle cx="2" cy="2" r="1.55" fill="currentColor"/>
+          </pattern>
+        </defs>
+        <rect width="84" height="84" fill="url(#waferDots)"/>
+      </svg>
+    </article>
+
+    <article class="card why">
+      <p class="label muted">Why this matters</p>
+      <p class="body">Every fabric that waits for its <b>slowest destination</b> — EP all-to-all, MoE dispatch, TMA multicast — must equalize work per block, not per group.</p>
+      <p class="tail">The transferable artifact is the diagnosis, not the wafer.</p>
+    </article>
+
+    <article class="card edge">
+      <p class="label caution">Critical edge</p>
+      <p class="body">No silicon: everything past 8K layers and 64K columns is an analytical model calibrated on a simulator, and the unpublished WSE-3 clock means <strong>cycles and ratios, never seconds</strong>.</p>
+    </article>
+
+  </section>
+
+  <!-- ================= BODY ================= -->
+  <section class="section">
+
+    <article class="card method">
+      <p class="eyebrow">Methodology</p>
+      <h2>Diagnose the stall, then place to the stream</h2>
+      <p class="lede">At 128K, XAttention masks keep only 11–26% of causal blocks, yet attention still costs 53–85% of dense time. The paper traces the loss to the network: a multicast route advances only when <b>every</b> destination has a free buffer, so one busy consumer holds all 64 back.</p>
+
+      <div class="verdicts" aria-label="Three candidate explanations">
+        <div class="verdict">
+          <p class="tag">Ruled out · data volume</p>
+          <p class="v-note">A 64-key block reaches all 64 PEs in 1,056 cycles; one selected (row, block) costs 2,365 cycles on one PE.</p>
+        </div>
+        <div class="verdict">
+          <p class="tag">Ruled out · total work</p>
+          <p class="v-note">LPT holds per-column imbalance to 4.2% and is still 1.29–1.32× slower; its groups stall 1.8–2.3× longer.</p>
+        </div>
+        <div class="verdict cause">
+          <p class="tag">The cause · shared-stream stall</p>
+          <p class="v-note">A 64-consumer group runs 2.73× slower than the same consumers running alone.</p>
+        </div>
+      </div>
+
+      <div class="steps">
+        <div class="step">
+          <span class="n">01</span>
+          <h3>Model the stall</h3>
+          <p>Block <i>j</i> may enter only once every consumer has freed its buffer for block <i>j−B</i>. The max-plus recurrence turns makespan into the heaviest path through the row–block grid.</p>
+        </div>
+        <div class="step">
+          <span class="n">02</span>
+          <h3>Place by selection unit</h3>
+          <p>Rows sharing one selection decision pick identical key blocks, so per-block work is identical. Row <i>i</i> goes to consumer <i>i</i> mod 64; the group then behaves like one consumer for any depth.</p>
+        </div>
+        <div class="step">
+          <span class="n">03</span>
+          <h3>Spread heads across the column</h3>
+          <p>Head <i>k</i> starts at group offset ⌊<i>kM</i>/<i>H</i>⌋, and <i>s</i> KV heads interleave across <i>s</i> streams. Unit→group→column bitmaps keep unselected blocks off the wire.</p>
+        </div>
+      </div>
+
+      <p class="prop"><b>Prop. 3.1</b> — Equal per-block work makes a multicast group as fast as a single consumer, for any buffer depth <i>B</i> ≥ 1. Because the proof needs only tensor shapes, the entire placement is computed once, before the prompt arrives.</p>
+    </article>
+
+    <article class="card results">
+      <p class="eyebrow">Results</p>
+      <h2>The masks were never the bottleneck</h2>
+      <p class="lede">Attention time as a share of dense at 128K, XAttention, 11–26% block density — same masks, kernels and GEMM stages in every bar.</p>
+
+      <div class="results-grid">
+
+        <div class="bars-col">
+          <div class="bars">
+            <div class="bar density">
+              <div class="bar-head"><span>Blocks actually selected</span><b>11–26%</b></div>
+              <div class="track"><i style="width:26%"></i></div>
+            </div>
+            <div class="bar striped">
+              <div class="bar-head"><span>Attention time — striped placement</span><b>53–85%</b></div>
+              <div class="track"><i style="width:85%"></i></div>
+            </div>
+            <div class="bar cyclic">
+              <div class="bar-head"><span>Attention time — unit-cyclic placement</span><b>27–48%</b></div>
+              <div class="track"><i style="width:48%"></i></div>
+            </div>
+          </div>
+          <p class="bars-note">Pruning cuts blocks by 4–9×. Striped placement returns only <b>15–47%</b> of the time; unit-cyclic returns <b>52–73%</b>.</p>
+
+          <div class="honest">
+            <b>The honest headline</b>
+            On RULER masks density rises 1.25–1.63× and the gain over dense falls to 1.54× (Llama-3.1-8B) and 1.28× (Qwen3-14B) at 128K. The gain <i>from placement</i> survives: 1.39× and 1.27× over striped.
+          </div>
+
+          <p class="mini-label">Accuracy cost · RULER, 13 tasks</p>
+          <ul class="acc">
+            <li><b>XAttention, stride 8</b> — at most 1.8 points below dense at any length; at most 0.6 at 128K.</li>
+            <li><b>MInference</b> — 8.9 points below dense on Llama-3.1-8B at 128K, 11.9 on Qwen3-30B-A3B at 256K.</li>
+            <li><b>Stride 16</b> — already 6.5 points worse than stride 8 on Llama at 128K.</li>
+          </ul>
+        </div>
+
+        <div class="tables-col">
+          <p class="mini-label" id="t1">Modeled end-to-end, each model's longest context</p>
+          <div class="table-wrap">
+            <table aria-labelledby="t1">
+              <thead>
+                <tr>
+                  <th scope="col">Metric</th>
+                  <th scope="col">Striped</th>
+                  <th scope="col" class="hi">SparseWafer</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Prefill vs dense</td>
+                  <td class="metric-cell">1.13–1.35×</td>
+                  <td class="metric-cell hi">1.47–1.90×</td>
+                </tr>
+                <tr>
+                  <td>Prefill vs striped sparse</td>
+                  <td class="metric-cell">1.00×</td>
+                  <td class="metric-cell hi">1.31–1.49×</td>
+                </tr>
+                <tr>
+                  <td>Break-even length, XAttention</td>
+                  <td class="metric-cell">58–123K</td>
+                  <td class="metric-cell hi">34–45K</td>
+                </tr>
+                <tr>
+                  <td>Share of Amdahl bound reached</td>
+                  <td class="metric-cell">—</td>
+                  <td class="metric-cell hi">40 / 34 / 10%</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="tbl-note">Llama-3.1-8B and Qwen3-14B at 128K, Qwen3-30B-A3B at 256K. Amdahl figures run in that order.</p>
+
+          <p class="mini-label" id="t2">Nine placements and three balancers · 128K · geomean</p>
+          <div class="table-wrap">
+            <table aria-labelledby="t2">
+              <thead>
+                <tr>
+                  <th scope="col">Baseline</th>
+                  <th scope="col" class="hi">SparseWafer advantage</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Contiguous &amp; hierarchical placement</td>
+                  <td class="metric-cell hi">2.4–4.4× faster</td>
+                </tr>
+                <tr>
+                  <td>Megatron-LM zigzag context parallelism</td>
+                  <td class="metric-cell hi">2.0–2.9× faster</td>
+                </tr>
+                <tr>
+                  <td>Best mask-aware balancer, zero decision cost</td>
+                  <td class="metric-cell hi">0.5–17% faster</td>
+                </tr>
+                <tr>
+                  <td>LPT, 4.2% per-column imbalance</td>
+                  <td class="metric-cell hi">1.29–1.32× faster</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="tbl-note">Three layers per model/method. The balancers are charged nothing for their 4.2–5.2 M decisions per layer.</p>
+        </div>
+
+      </div>
+    </article>
+  </section>
+
+  <!-- ================= STRENGTHS / LIMITATIONS ================= -->
+  <section class="panels">
+
+    <article class="card panel strengths">
+      <p class="eyebrow">Strengths</p>
+      <h2>What holds up</h2>
+      <ul>
+        <li><b>A diagnosis worth more than the system.</b> Density at 11–26% yields 53–85% of dense time, and LPT at 4.2% imbalance is still 1.29–1.32× slower: traffic and total work are eliminated with measurements, not arguments.</li>
+        <li><b>Mask- and prompt-independent planning.</b> The plan falls out of tensor shapes; a mask-aware balancer needs 4.2–5.2 M decisions per layer and loses 16–26% even when those decisions are free.</li>
+        <li><b>Baselines built to hurt.</b> Zero-cost balancers, a peak-rate dense kernel, fully serialized I/O, stride-16 accuracy — each one weakens the headline, and each one is reported.</li>
+        <li><b>Honest accounting of the residual.</b> Reaching 40 / 34 / 10% of the Amdahl bound, then splitting the gap into five named multiplicative factors, is the opposite of the usual framing.</li>
+      </ul>
+      <p class="foot">~17,000 lines of CSL and ~37,000 lines of Python; selection checked against a NumPy transcription, attention against FP64.</p>
+    </article>
+
+    <article class="card panel limits">
+      <p class="eyebrow">Limitations</p>
+      <h2>What to discount</h2>
+      <ul>
+        <li><b>Predicted, not measured.</b> Beyond 8K layers and 64K columns the numbers come from a model fitted to the simulator that is itself a model of the wafer; validation is against the simulator, not silicon.</li>
+        <li><b>One sequence, no batching.</b> No chunked prefill or continuous batching — both are future work, and the single-prompt setting flatters the tail.</li>
+        <li><b>The theorem only covers per-block selection.</b> Per-token methods (NSA, DeepSeek) have 4-row units against 64 consumers, so Prop. 3.1 does not apply and 0–33% stall remains.</li>
+        <li><b>Accuracy narrows the deployable set.</b> MInference trails dense by 8.9–11.9 RULER points at long context, leaving XAttention at stride 8 as the practical configuration.</li>
+        <li><b>Thin SRAM headroom.</b> 34–39 KB of 48 KB is already used at 128K, and each extra receive buffer costs 2–4 KB.</li>
+      </ul>
+      <p class="foot">99.8% of usable PEs are occupied at 128K with F = 4, leaving no spare capacity for the selection phase.</p>
+    </article>
+
+  </section>
+
+  <!-- ================= QUESTIONS ================= -->
+  <section class="card questions">
+    <p class="eyebrow">For further exploration</p>
+    <h2>Open questions</h2>
+    <div class="q-grid">
+      <div class="q"><b>Q1</b><span>Under continuous batching with K sequences per column, does per-block equality still hold — or does bitmap state bind before the stall does?</span></div>
+      <div class="q"><b>Q2</b><span>How much of the gain survives partial multicast — TMA multicast, NVLink SHARP, per-destination credits — where a route no longer waits for every destination?</span></div>
+      <div class="q"><b>Q3</b><span>Selection is 13–21% of sparse prefill and runs serialized on the same PEs. Could it overlap with the previous layer's FFN, attacking break-even more directly?</span></div>
+      <div class="q"><b>Q4</b><span>For 4-row per-token units, is there a hybrid grouping that keeps Prop. 3.1 without the 1.4–4.4% extra PEs that groups of 16–32 would cost?</span></div>
+    </div>
+  </section>
+
+  <footer>
+    <p>SparseWafer · arXiv 2611.39931 · dashboard generated from the paper's markdown summary. All end-to-end ratios are model predictions.</p>
+    <p><a class="src" href="./2611.39931.md">↗ Markdown source <span>·</span> 2611.39931.md</a></p>
+  </footer>
+
+</main>
+
+<script>
+  (function () {
+    var bar = document.getElementById('progress');
+    if (!bar) return;
+    var ticking = false;
+
+    function paint() {
+      var doc = document.documentElement;
+      var max = doc.scrollHeight - doc.clientHeight;
+      var ratio = max > 0 ? doc.scrollTop / max : 0;
+      bar.style.transform = 'scaleX(' + Math.min(1, Math.max(0, ratio)) + ')';
+      ticking = false;
+    }
+
+    window.addEventListener('scroll', function () {
+      if (!ticking) {
+        ticking = true;
+        window.requestAnimationFrame(paint);
+      }
+    }, { passive: true });
+
+    window.addEventListener('resize', paint);
+    paint();
+  })();
+</script>
+
+</body>
+</html>

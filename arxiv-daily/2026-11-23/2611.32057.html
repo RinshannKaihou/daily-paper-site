@@ -1,0 +1,702 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GTP — 13 EFLOP/s on 12,288 GPUs | arXiv 2611.32057</title>
+<meta name="description" content="Dashboard for Generalized Tensor Parallelism (GTP): per-GEMM weight re-materialization schedules that carry a 2T-parameter MoE to 13.03 model EFLOP/s on 12,288 GB300 GPUs.">
+<style>
+  :root{
+    /* one topic-derived accent (interconnect lapis) + one cautionary tone */
+    --accent:#1c4f9c;
+    --accent-deep:#12386f;
+    --accent-soft:#e9eef7;
+    --accent-line:#c6d4e8;
+    --accent-dark:#8fb4f2;
+
+    --caution:#9c4a14;
+    --caution-soft:#fbeee3;
+    --caution-line:#e7cdb5;
+
+    --paper:#f6f6f2;
+    --card:#ffffff;
+    --ink:#101418;
+    --ink-deep:#0d1219;
+    --ink-2:#3d454e;
+    --body:#4a525b;
+    --muted:#6c757f;
+    --rule:#dcdcd4;
+    --rule-soft:#ecece6;
+
+    --wrap:min(95vw,1100px);
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",Helvetica,Arial,sans-serif;
+    --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0;
+    background:var(--paper);
+    color:var(--ink);
+    font:400 16px/1.62 var(--sans);
+    -webkit-font-smoothing:antialiased;
+    text-rendering:optimizeLegibility;
+  }
+  .wrap{width:var(--wrap);margin-inline:auto}
+  a{color:inherit}
+  p{margin-top:0}
+  sup,sub{line-height:0}
+
+  /* ── fixed chrome ─────────────────────────────────────────── */
+  .progress{position:fixed;inset:0 0 auto 0;height:2px;z-index:70;background:transparent}
+  .progress i{display:block;height:100%;width:0;background:var(--accent)}
+  .back{
+    position:fixed;top:14px;left:14px;z-index:60;
+    display:inline-flex;align-items:center;gap:6px;
+    background:#fff;border:1px solid var(--rule);border-radius:3px;
+    padding:7px 12px;font-size:12px;font-weight:500;letter-spacing:.01em;
+    color:var(--ink-2);text-decoration:none;
+    transition:color .15s,border-color .15s;
+  }
+  .back:hover{color:var(--accent);border-color:var(--accent)}
+
+  /* ── hero ─────────────────────────────────────────────────── */
+  .hero-band{background:var(--ink-deep);border-top:3px solid var(--accent)}
+  .hero{padding:88px 0 46px;color:#f2f4f1}
+  .kicker{
+    display:flex;align-items:center;gap:10px;margin:0 0 20px;
+    font:600 10.5px/1 var(--mono);letter-spacing:.2em;text-transform:uppercase;
+    color:var(--accent-dark);
+  }
+  .kicker::before{content:"";width:20px;height:2px;background:var(--accent-dark)}
+  .finding{
+    margin:0;max-width:28ch;
+    font-size:clamp(32px,5.3vw,60px);
+    line-height:1.08;letter-spacing:-.028em;font-weight:700;
+    color:#f3f5f2;text-wrap:balance;
+  }
+  .finding em{font-style:normal;color:var(--accent-dark)}
+  .paper-title{
+    margin:26px 0 7px;max-width:78ch;
+    font-size:16.5px;line-height:1.45;font-weight:600;color:#dde3ea;
+  }
+  .paper-title a{
+    color:inherit;text-decoration:underline;
+    text-decoration-color:rgba(255,255,255,.28);
+    text-decoration-thickness:1px;text-underline-offset:3px;
+    transition:color .15s,text-decoration-color .15s;
+  }
+  .paper-title a:hover{color:#fff;text-decoration-color:var(--accent-dark)}
+  .byline{margin:0 0 6px;font-size:14px;color:#aab4bf}
+  .byline span{color:#d3dae1}
+  .meta{
+    margin:0;font:400 11.5px/1.5 var(--mono);letter-spacing:.02em;
+    color:#7f8b98;
+  }
+  .chips{display:flex;flex-wrap:wrap;gap:7px;margin-top:16px}
+  .chip{
+    padding:5px 9px;border:1px solid rgba(255,255,255,.16);border-radius:2px;
+    font:500 10.5px/1 var(--mono);letter-spacing:.04em;color:#b9c3ce;
+    background:transparent;
+  }
+  .chip.on{border-color:rgba(143,180,242,.45);background:rgba(143,180,242,.10);color:#c5d7f4}
+  .cn{
+    margin:24px 0 0;padding-top:14px;border-top:1px dashed rgba(255,255,255,.13);
+    max-width:84ch;font-size:13px;line-height:1.9;color:#96a2af;
+  }
+  .cn b{
+    margin-right:8px;color:var(--accent-dark);
+    font:600 10px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;
+  }
+
+  /* ── asset row ────────────────────────────────────────────── */
+  .assets{
+    display:grid;grid-template-columns:1.06fr .94fr 1.08fr;gap:14px;
+    margin-top:16px;
+  }
+  .card{
+    display:flex;flex-direction:column;min-height:212px;
+    background:var(--card);border:1px solid var(--rule);
+    padding:20px 20px 18px;
+    transition:transform .18s ease,border-color .18s ease;
+  }
+  .card:hover{transform:translateY(-2px);border-color:#c7cbc2}
+  .k{
+    display:flex;justify-content:space-between;align-items:center;gap:10px;
+    margin:0 0 16px;font:600 10px/1 var(--mono);letter-spacing:.16em;
+    text-transform:uppercase;color:var(--muted);
+  }
+  .k .idx{color:#b4b8b0;font-weight:500;letter-spacing:.08em}
+
+  .card.metric{border-top:3px solid var(--accent)}
+  .big{display:flex;align-items:baseline;gap:7px;margin:0;color:var(--accent);line-height:.9}
+  .big .num{font-size:clamp(38px,5.2vw,56px);font-weight:800;letter-spacing:-.045em;font-variant-numeric:tabular-nums}
+  .big .unit{font-size:15px;font-weight:600;letter-spacing:0;color:var(--ink-2)}
+  .card.metric .sub{margin:10px 0 0;font-size:12.5px;line-height:1.5;color:var(--muted)}
+  .card.metric .second{
+    margin:auto 0 0;padding-top:12px;border-top:1px solid var(--rule);
+    font:500 10.5px/1.5 var(--mono);letter-spacing:.02em;color:var(--ink-2);
+  }
+
+  .card.matters{background:var(--accent-soft);border-color:var(--accent-line)}
+  .card.matters .k{color:var(--accent)}
+  .card.matters .v{margin:0;font-size:15px;line-height:1.55;font-weight:500;color:#16324f}
+  .card.matters .foot{
+    margin:auto 0 0;padding-top:12px;
+    font:500 10px/1.4 var(--mono);letter-spacing:.08em;color:#4b6a8c;
+  }
+
+  .card.edge{background:#fffdfb;border-color:var(--caution-line);border-top:3px solid var(--caution)}
+  .card.edge .k{color:var(--caution)}
+  .card.edge .v{margin:0;max-width:66ch;font-size:14px;line-height:1.55;font-weight:500;color:#2a2018}
+  .card.edge .src{
+    margin:auto 0 0;padding-top:12px;
+    font:500 10px/1.4 var(--mono);letter-spacing:.06em;color:var(--caution);opacity:.85;
+  }
+
+  /* ── body grid ────────────────────────────────────────────── */
+  .body{display:grid;grid-template-columns:repeat(12,1fr);gap:14px;margin-top:42px}
+  .sh{
+    grid-column:1/-1;display:flex;align-items:baseline;gap:12px;
+    margin:26px 0 0;padding-bottom:10px;border-bottom:1px solid var(--rule);
+  }
+  .sh.first{margin-top:0}
+  .sh .n{font:600 11px/1 var(--mono);letter-spacing:.08em;color:var(--accent)}
+  .sh h2{margin:0;font-size:19px;line-height:1.25;letter-spacing:-.015em;font-weight:700}
+  .sh .aside{margin-left:auto;font:400 10.5px/1 var(--mono);color:var(--muted);letter-spacing:.02em}
+
+  .panel{background:var(--card);border:1px solid var(--rule);padding:24px}
+  .method{grid-column:span 8;border-top:3px solid var(--accent)}
+  .method .lead{margin:0 0 4px;max-width:72ch;font-size:14.5px;line-height:1.6;color:var(--ink-2)}
+  .steps{margin-top:8px}
+  .step{display:grid;grid-template-columns:34px 1fr;gap:12px;padding:14px 0;border-top:1px solid var(--rule-soft)}
+  .step:first-child{border-top:none}
+  .step .no{
+    width:26px;height:26px;margin-top:2px;
+    display:flex;align-items:center;justify-content:center;
+    background:var(--accent-soft);color:var(--accent);
+    font:700 10px/1 var(--mono);
+  }
+  .step h3{margin:0 0 4px;font-size:14.5px;letter-spacing:-.01em;font-weight:700}
+  .step h3 span{
+    margin-left:8px;font:500 9px/1 var(--mono);letter-spacing:.08em;
+    text-transform:uppercase;color:var(--muted);
+  }
+  .step p{margin:0;font-size:13px;line-height:1.62;color:var(--body)}
+  .step code,.step .eq{
+    padding:1px 4px;background:#f2f3ee;color:#26313d;
+    font:500 11.5px/1.4 var(--mono);
+  }
+
+  .knobs{
+    grid-column:span 4;display:flex;flex-direction:column;
+    background:var(--ink-deep);border-color:var(--ink-deep);color:#e8ecef;
+  }
+  .knobs .k{color:#7f8b98;margin-bottom:14px}
+  .knobs .k .idx{color:#4d5866}
+  .knobs h3{margin:0 0 6px;font-size:16px;letter-spacing:-.01em;color:#f0f2ef}
+  .knobs .intro{margin:0 0 14px;font-size:12.5px;line-height:1.55;color:#95a1ae}
+  .knob{display:grid;grid-template-columns:30px 1fr;gap:10px;padding:11px 0;border-top:1px solid rgba(255,255,255,.09)}
+  .knob .letter{font:700 18px/1.1 var(--mono);color:var(--accent-dark)}
+  .knob h4{margin:0 0 3px;display:flex;align-items:baseline;gap:8px;font-size:13px;font-weight:600;color:#e6eaee}
+  .knob h4 span{font:500 9.5px/1 var(--mono);letter-spacing:.02em;color:#7f8b98}
+  .knob p{margin:0;font-size:11.5px;line-height:1.5;color:#97a3af}
+  .knob code{font-family:var(--mono);font-size:10.5px;color:#c7d6ee}
+  .formula{margin-top:auto;padding-top:15px;border-top:1px solid rgba(255,255,255,.09)}
+  .formula .lab{
+    margin:0 0 6px;font:600 9px/1.3 var(--mono);letter-spacing:.16em;
+    text-transform:uppercase;color:#6f7c8a;
+  }
+  .formula .f{margin:0;font:600 13px/1.6 var(--mono);color:#dce6f5}
+  .formula .note{margin:8px 0 0;font-size:10.5px;line-height:1.55;color:#8492a1}
+
+  /* ── result cards & tables ───────────────────────────────── */
+  .tbl-card{grid-column:span 7;padding:22px 22px 18px}
+  .tbl-card.small{grid-column:span 5}
+  .card-h{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:12px}
+  .card-h h3{margin:0;font-size:15.5px;letter-spacing:-.01em;font-weight:700}
+  .card-h .tag{
+    font:500 9px/1.4 var(--mono);letter-spacing:.09em;text-transform:uppercase;
+    color:var(--muted);white-space:nowrap;text-align:right;
+  }
+  table{width:100%;border-collapse:collapse}
+  caption{caption-side:top;text-align:left;padding:0 0 10px;font-size:11px;line-height:1.5;color:var(--muted)}
+  thead th{
+    padding:0 8px 8px;border-bottom:1px solid var(--rule);
+    font:600 9px/1.4 var(--mono);letter-spacing:.09em;text-transform:uppercase;
+    color:var(--muted);text-align:right;white-space:nowrap;
+  }
+  thead th:first-child{text-align:left;padding-left:0}
+  tbody td{
+    padding:9px 8px;border-bottom:1px solid var(--rule-soft);
+    font-size:13px;text-align:right;font-variant-numeric:tabular-nums;color:var(--ink-2);
+  }
+  tbody td:first-child{text-align:left;padding-left:0;font-weight:600;color:var(--ink)}
+  tbody tr:last-child td{border-bottom:none}
+  tr.peak{background:var(--accent-soft)}
+  tr.peak td{color:#16324f}
+  tr.peak td:first-child{box-shadow:inset 3px 0 0 var(--accent);padding-left:8px;color:var(--accent-deep)}
+  td .bar{height:4px;margin-top:5px;background:#dfe5ee}
+  td .bar i{display:block;height:100%;background:var(--accent)}
+  .tbl-note{
+    margin:12px 0 0;padding-top:10px;border-top:1px solid var(--rule);
+    font-size:10.5px;line-height:1.6;color:var(--muted);
+  }
+  .tbl-note b{color:var(--ink-2);font-weight:600}
+  .tbl-note .warn{color:var(--caution);font-weight:600}
+
+  /* ── ablation ────────────────────────────────────────────── */
+  .abl{grid-column:span 7;padding:22px}
+  .seg{display:inline-flex;border:1px solid var(--rule);background:#fafaf6;border-radius:2px;overflow:hidden}
+  .seg button{
+    margin:0;padding:6px 9px;border:0;background:transparent;cursor:pointer;
+    font:500 10px/1.3 var(--mono);letter-spacing:.02em;color:var(--muted);
+    transition:background .15s,color .15s;
+  }
+  .seg button+button{border-left:1px solid var(--rule)}
+  .seg button[aria-pressed="true"]{background:var(--accent);color:#fff}
+  .seg button:hover{color:var(--accent)}
+  .seg button[aria-pressed="true"]:hover{color:#fff}
+  .ab-list{margin-top:14px}
+  .ab-row{display:grid;grid-template-columns:148px 1fr 46px;gap:12px;align-items:center;padding:8px 0;border-bottom:1px dashed #e8e8e1}
+  .ab-row:last-child{border-bottom:none}
+  .ab-row .lbl{font-size:12px;line-height:1.3;color:var(--ink-2);font-weight:500}
+  .ab-row .lbl small{display:block;margin-top:2px;font:400 9.5px/1.3 var(--mono);color:var(--muted)}
+  .ab-track{height:9px;background:#eef0e9}
+  .ab-fill{height:100%;width:0;background:var(--accent);transition:width .35s ease}
+  .ab-row.joint .ab-fill{background:var(--accent-deep)}
+  .ab-val{font:600 12px/1 var(--mono);text-align:right;color:var(--ink);font-variant-numeric:tabular-nums}
+  .ab-note{margin:12px 0 0;padding-top:10px;border-top:1px solid var(--rule);font-size:10.5px;line-height:1.6;color:var(--muted)}
+  .ab-note b{color:var(--ink-2);font-weight:600}
+
+  /* ── long context ────────────────────────────────────────── */
+  .long{grid-column:span 5;padding:22px;display:flex;flex-direction:column}
+  .stat-grid{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--rule);border-left:1px solid var(--rule)}
+  .stat{padding:13px 12px;border-right:1px solid var(--rule);border-bottom:1px solid var(--rule)}
+  .stat .v{margin:0;font-size:26px;line-height:1;font-weight:750;letter-spacing:-.03em;color:var(--accent);font-variant-numeric:tabular-nums}
+  .stat .u{margin-left:2px;font-size:10.5px;font-weight:600;color:var(--ink-2)}
+  .stat .d{margin:5px 0 0;font-size:10px;line-height:1.45;color:var(--muted)}
+  .catch{margin:auto 0 0;padding-top:14px;font-size:10.5px;line-height:1.6;color:var(--muted)}
+  .catch b{color:var(--caution);font-weight:600}
+
+  /* ── assessment ──────────────────────────────────────────── */
+  .strengths{grid-column:span 6;border-top:3px solid var(--accent)}
+  .limits{grid-column:span 6;border-top:3px solid var(--caution)}
+  .ph{display:flex;align-items:center;gap:8px;margin:0 0 10px;font:600 10.5px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase}
+  .ph::before{content:"";width:7px;height:7px;background:currentColor}
+  .strengths .ph{color:var(--accent)}
+  .limits .ph{color:var(--caution)}
+  .items{list-style:none;margin:0;padding:0}
+  .items li{padding:10px 0;border-bottom:1px dashed #e8e8e1;font-size:12.5px;line-height:1.55;color:var(--body)}
+  .items li:last-child{border-bottom:none}
+  .items li b{display:block;margin-bottom:2px;font-size:12.8px;font-weight:600;color:var(--ink)}
+
+  /* ── questions ───────────────────────────────────────────── */
+  .questions{grid-column:1/-1;background:transparent;border:1px solid var(--rule);padding:22px 24px}
+  .q-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 28px}
+  .q{position:relative;margin:0;padding:10px 0 10px 30px;border-bottom:1px dashed #e8e8e1;font-size:12.5px;line-height:1.55;color:var(--body)}
+  .q .n{position:absolute;left:0;top:10px;font:600 10px/1.4 var(--mono);letter-spacing:.04em;color:var(--accent)}
+  .q:nth-last-child(-n+2){border-bottom:none}
+
+  /* ── footer ──────────────────────────────────────────────── */
+  .foot{
+    display:flex;justify-content:space-between;align-items:flex-end;gap:18px;
+    margin-top:38px;padding:20px 0 34px;border-top:1px solid var(--rule);
+    font:400 10.5px/1.6 var(--mono);color:var(--muted);
+  }
+  .foot a{color:var(--accent);text-decoration:none;font-weight:600}
+  .foot a:hover{text-decoration:underline}
+  .foot .right{text-align:right}
+
+  /* ── responsive ──────────────────────────────────────────── */
+  @media (max-width:980px){
+    .assets{grid-template-columns:1fr 1fr}
+    .card.metric{grid-column:span 1}
+    .card.edge{grid-column:1/-1;min-height:0}
+    .method,.knobs,.tbl-card,.tbl-card.small,.abl,.long{grid-column:1/-1}
+    .ab-row{grid-template-columns:150px 1fr 46px}
+  }
+  @media (max-width:720px){
+    .hero{padding:76px 0 34px}
+    .finding{font-size:38px;max-width:none;letter-spacing:-.02em}
+    .paper-title{font-size:15px}
+    .byline{font-size:13px}
+    .cn{font-size:12.5px}
+    .assets{grid-template-columns:1fr;margin-top:12px}
+    .card{min-height:0}
+    .big .num{font-size:36px}
+    .strengths,.limits{grid-column:1/-1}
+    .sh .aside{display:none}
+    .sh h2{font-size:17.5px}
+    thead th{white-space:normal}
+    thead th,tbody td{padding-left:4px;padding-right:4px}
+    .panel,.tbl-card,.abl,.long,.questions{padding:18px}
+    .ab-row{grid-template-columns:112px 1fr 42px;gap:8px}
+    .ab-row .lbl{font-size:11.5px}
+    .q-grid{grid-template-columns:1fr}
+    .q:nth-last-child(2){border-bottom:1px dashed #e8e8e1}
+    .q:last-child{border-bottom:none}
+    .foot{flex-direction:column;align-items:flex-start;gap:8px;padding-bottom:26px}
+    .foot .right{text-align:left}
+    .back{top:10px;left:10px;padding:6px 10px;font-size:11px}
+  }
+  @media (max-width:420px){
+    .stat .v{font-size:23px}
+  }
+  @media (prefers-reduced-motion:reduce){
+    *{transition:none !important;scroll-behavior:auto !important}
+  }
+</style>
+</head>
+<body>
+
+<div class="progress" aria-hidden="true"><i id="prog"></i></div>
+<a class="back" href="./index.html">↩ This week's digest</a>
+
+<!-- ───────────────────────── HERO ───────────────────────── -->
+<header class="hero-band">
+  <div class="wrap hero">
+    <p class="kicker">Key finding · arXiv 2611.32057</p>
+    <h1 class="finding">
+      NVIDIA's GTP folds five parallelisms into one GEMM-level partitioning space —
+      <em>13 EFLOP/s on 12,288 GPUs</em> for an internal 2T MoE.
+    </h1>
+
+    <p class="paper-title">
+      <a href="https://arxiv.org/abs/2611.32057" target="_blank" rel="noopener">Generalized Tensor Parallelism: Powering Trillion-Parameter LLM Training at 10+ EFLOP/s</a>
+    </p>
+    <p class="byline">Shiqing Fan, Deepak Narayanan, Jimmy Zhang, Jiangfei Duan, <span>et al.</span> — NVIDIA</p>
+    <p class="meta">2026-11-23 · cs.DC · 15 authors · v2</p>
+
+    <div class="chips">
+      <span class="chip on">distributed training</span>
+      <span class="chip">model parallelism</span>
+      <span class="chip">mixture-of-experts</span>
+      <span class="chip">communication overlap</span>
+      <span class="chip">large-scale systems</span>
+    </div>
+
+    <p class="cn" lang="zh-CN">
+      <b>摘要</b>把 DP / TP / SP / CP / FSDP 统一为一个按 hidden 维切参数、按 token 维切激活的广义张量并行框架，并把参数 all-gather 从每个 Transformer block 下沉到每个 GEMM：TP 切参数、DP/CP 切 token、FSDP 重物化参数，三种旋钮共用一套调度。
+    </p>
+  </div>
+</header>
+
+<!-- ───────────────────────── ASSETS ───────────────────────── -->
+<section class="wrap assets" aria-label="Key assets">
+  <article class="card metric">
+    <p class="k"><span>Key metric</span><span class="idx">01</span></p>
+    <p class="big"><span class="num">13.03</span><span class="unit">EFLOP/s</span></p>
+    <p class="sub">model EFLOP/s on 12,288 GB300 GPUs at 8K sequences — 98.2% weak-scaling efficiency from 4,096 GPUs.</p>
+    <p class="second">1,060 TFLOP/s per GPU · 2T total / 130B active</p>
+  </article>
+
+  <article class="card matters">
+    <p class="k"><span>Why this matters</span><span class="idx">02</span></p>
+    <p class="v">A three-knob parallelism design space plus per-GEMM communication scheduling — the cost structure behind trillion-parameter training, made legible and tunable.</p>
+    <p class="foot">RELEVANCE · 大规模 ML 基础设施</p>
+  </article>
+
+  <article class="card edge">
+    <p class="k"><span>Critical edge</span><span class="idx">03</span></p>
+    <p class="v">The 1.05–1.55× win over Megatron-FSDP is confounded: GTP also shards expert weights four ways — a capability the baseline configuration lacks.</p>
+    <p class="src">§5.4.1 · CONFOUNDED BASELINE</p>
+  </article>
+</section>
+
+<!-- ───────────────────────── BODY ───────────────────────── -->
+<main class="wrap body">
+
+  <div class="sh first">
+    <span class="n">01</span>
+    <h2>Method — one GEMM, three knobs</h2>
+    <span class="aside">TP · DP · SP · CP · FSDP → (t, c, r)</span>
+  </div>
+
+  <section class="panel method" aria-label="Methodology">
+    <p class="lead">A linear layer is one GEMM between activations <em>X</em> (a row per token) and weights <em>W</em>. GTP turns every parallelism into a choice about how those two inputs are split — and when a split copy is re-materialized.</p>
+
+    <div class="steps">
+      <div class="step">
+        <span class="no">01</span>
+        <div>
+          <h3>Unify <span>partition space</span></h3>
+          <p>Split <em>W</em> along a hidden dimension across <em>t</em> GPUs (TP); split <em>X</em> along tokens across <em>c</em> (DP, or CP when a sequence is divided). Replicated remainders are re-materialized by all-gather — SP for activations, FSDP/HSDP for parameters. Every weight lives in <span class="eq">1/(t·r)</span> pieces per GPU; the GTP degree is <span class="eq">p = t·r</span>.</p>
+        </div>
+      </div>
+
+      <div class="step">
+        <span class="no">02</span>
+        <div>
+          <h3>Schedule <span>per GEMM, not per block</span></h3>
+          <p>Move the parameter all-gather from the Transformer block down to the GEMM that consumes it: separate prefetch chains (C1), a completion event per consumer so fused GFC1 never waits on GFC2's weights (C2), and local experts coalesced into one grouped-GEMM collective (C3). EGTP shards expert weights across NVLink domains with a one-MoE-block lookahead.</p>
+        </div>
+      </div>
+
+      <div class="step">
+        <span class="no">03</span>
+        <div>
+          <h3>Size <span>closed-form guide</span></h3>
+          <p>A bandwidth-only model gives <span class="eq">t* ∝ √((h′/s) · (B<sub>t</sub>/B<sub>c</sub>))</span>: many tokens per GPU push toward FSDP, few tokens favor wide TP inside NVLink. Overlap capacity depends on tokens per expert — the weight-size term cancels out.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <aside class="panel knobs" aria-label="The t, c, r parameter space">
+    <p class="k"><span>The design space</span><span class="idx">t · c · r</span></p>
+    <h3>One space, three knobs</h3>
+    <p class="intro">DP, TP, SP, CP and FSDP are coordinates in (t, c, r), not separate architectures.</p>
+
+    <div class="knob">
+      <span class="letter">t</span>
+      <div>
+        <h4>parameters <span>TP degree</span></h4>
+        <p>Weights split along a hidden dim. With <code>r</code>, sets the GTP degree <code>p = t·r</code>.</p>
+      </div>
+    </div>
+    <div class="knob">
+      <span class="letter">c</span>
+      <div>
+        <h4>activations <span>DP / CP degree</span></h4>
+        <p>Tokens split across GPUs — whole sequences for DP, one sequence for CP.</p>
+      </div>
+    </div>
+    <div class="knob">
+      <span class="letter">r</span>
+      <div>
+        <h4>re-materialize <span>FSDP / HSDP</span></h4>
+        <p>Weight shards all-gathered just before use; <code>r = c</code> gives FSDP, <code>r &lt; c</code> hybrid sharding.</p>
+      </div>
+    </div>
+
+    <div class="formula">
+      <p class="lab">Closed form</p>
+      <p class="f">t* ≈ √(1.2 · (h′/s) · (B<sub>t</sub>/B<sub>c</sub>))</p>
+      <p class="note">h′ hidden size · s tokens per GPU · B<sub>t</sub>/B<sub>c</sub> intra- vs inter-domain bandwidth.</p>
+    </div>
+  </aside>
+
+  <div class="sh">
+    <span class="n">02</span>
+    <h2>Results — what the numbers say</h2>
+    <span class="aside">Internal-2T · GB300 · 8K unless noted</span>
+  </div>
+
+  <section class="panel tbl-card" aria-label="Scaling results">
+    <div class="card-h">
+      <h3>Weak scaling to 12,288 GPUs</h3>
+      <span class="tag">Internal-2T · 164 layers</span>
+    </div>
+    <table>
+      <caption>2T total parameters, 130B active, 512 experts top-10, PP1 / MBS1 / GTP64 / EGTP8 / EP64.</caption>
+      <thead>
+        <tr><th>GPUs</th><th>model EFLOP/s</th><th>TFLOP/s/GPU</th><th>weak scaling</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>4,096</td>
+          <td>4.42<div class="bar"><i style="width:34%"></i></div></td>
+          <td>1,079</td>
+          <td>baseline</td>
+        </tr>
+        <tr>
+          <td>8,192</td>
+          <td>8.88<div class="bar"><i style="width:68%"></i></div></td>
+          <td>—</td>
+          <td>100.5%</td>
+        </tr>
+        <tr class="peak">
+          <td>12,288</td>
+          <td>13.03<div class="bar"><i style="width:100%"></i></div></td>
+          <td>1,060</td>
+          <td>98.2%</td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="tbl-note"><b>Strong scaling</b> at fixed GBS 12,288 is 91.7%; at 6,144 GPUs, per-GPU throughput rises 9% to 1,156 TFLOP/s.</p>
+  </section>
+
+  <section class="panel tbl-card small" aria-label="Head-to-head comparisons">
+    <div class="card-h">
+      <h3>Head-to-head</h3>
+      <span class="tag">256–1,024 GPUs</span>
+    </div>
+    <table>
+      <caption>Speedup and per-GPU memory versus each baseline; GTP is better in the first two rows on both axes.</caption>
+      <thead>
+        <tr><th>Baseline</th><th>Speedup</th><th>Memory</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Megatron-FSDP</td><td>1.05–1.55×</td><td>−4% to −16%</td></tr>
+        <tr><td>PyTorch FSDP2 · TorchTitan</td><td>1.04×</td><td>−16%</td></tr>
+        <tr><td>Tuned 3D parallel</td><td>1.27–1.31×</td><td>+29% to +48%</td></tr>
+      </tbody>
+    </table>
+    <p class="tbl-note"><span class="warn">†</span> The Megatron-FSDP configuration does not shard experts beyond EP; the 3D comparison runs GTP at MBS2 (247 GB/GPU) against 3D at MBS1 (191 GB/GPU). Both caveats flatter GTP.</p>
+    <p class="tbl-note"><b>Fidelity</b> 0.0022 nats mean absolute loss gap vs TP2/EP32 across 158 matched checkpoints (~1T tokens, Nemotron-3-Nano 31.6B).</p>
+  </section>
+
+  <section class="panel abl" aria-label="Scheduling ablations">
+    <div class="card-h">
+      <h3>Scheduling ablations</h3>
+      <div class="seg" role="group" aria-label="Choose model proxy">
+        <button type="button" data-set="dsv4" aria-pressed="true">DSV4-Pro</button>
+        <button type="button" data-set="t2" aria-pressed="false">Internal-2T</button>
+      </div>
+    </div>
+
+    <div class="ab-list">
+      <div class="ab-row" data-key="c1">
+        <div class="lbl">C1 · prefetch chains<small>next-weight lookahead</small></div>
+        <div class="ab-track" aria-hidden="true"><div class="ab-fill" style="width:61%"></div></div>
+        <div class="ab-val">12.2%</div>
+      </div>
+      <div class="ab-row" data-key="c2">
+        <div class="lbl">C2 · consumer waits<small>one completion event per GEMM</small></div>
+        <div class="ab-track" aria-hidden="true"><div class="ab-fill" style="width:78.5%"></div></div>
+        <div class="ab-val">15.7%</div>
+      </div>
+      <div class="ab-row" data-key="c3">
+        <div class="lbl">C3 · expert coalescing<small>one grouped-GEMM collective</small></div>
+        <div class="ab-track" aria-hidden="true"><div class="ab-fill" style="width:41.5%"></div></div>
+        <div class="ab-val">8.3%</div>
+      </div>
+      <div class="ab-row joint" data-key="all">
+        <div class="lbl">All three removed<small>joint loss</small></div>
+        <div class="ab-track" aria-hidden="true"><div class="ab-fill" style="width:99%"></div></div>
+        <div class="ab-val">19.8%</div>
+      </div>
+    </div>
+
+    <p class="ab-note">Share of step throughput lost when a mechanism is removed; bars scale 0–20%. Gains <b>overlap</b>: individual losses sum to 36.2% (DSV4-Pro) and 10.5% (Internal-2T), but the joint losses are only 19.8% and 5.9%.</p>
+  </section>
+
+  <section class="panel long" aria-label="Long context results">
+    <div class="card-h">
+      <h3>Long context at 1M tokens</h3>
+      <span class="tag">512 GPUs</span>
+    </div>
+    <div class="stat-grid">
+      <div class="stat">
+        <p class="v">1M<span class="u">tokens</span></p>
+        <p class="d">sequence length · 283 GB per GPU</p>
+      </div>
+      <div class="stat">
+        <p class="v">35.8<span class="u">s</span></p>
+        <p class="d">per training step</p>
+      </div>
+      <div class="stat">
+        <p class="v">883<span class="u">TFLOP/s</span></p>
+        <p class="d">per GPU · −30% from 8K</p>
+      </div>
+      <div class="stat">
+        <p class="v">64<span class="u">%</span></p>
+        <p class="d">of GPU activity is softmax attention, up from 3%</p>
+      </div>
+    </div>
+    <p class="catch"><b>The catch</b> — at 1M tokens, 99.8% of CP communication is non-overlapped, and softmax attention crowds out the matmuls that GTP schedules.</p>
+  </section>
+
+  <div class="sh">
+    <span class="n">03</span>
+    <h2>Assessment</h2>
+    <span class="aside">vendor technical report · not peer-reviewed</span>
+  </div>
+
+  <section class="panel strengths" aria-label="Strengths">
+    <h3 class="ph">Strengths</h3>
+    <ul class="items">
+      <li><b>Explanatory, not just fast</b>(t, c, r) predicts HSDP and GTP-with-TP2 as points in one continuous space, and yields a t* practitioners can check against their own h′, tokens/GPU and bandwidth ratio.</li>
+      <li><b>The right abstraction</b>The per-GEMM consumer interface pierces fused MoE operators, decouples GFC1 from GFC2, and tunes prefetch per weight class without splitting GEMMs.</li>
+      <li><b>Production plumbing</b>MXFP8/NVFP4 sharded storage with alignment-aware padding, NVLS symmetric buffers, CUDA graphs under dynamic routing, and elastic resharding checkpoints.</li>
+      <li><b>Evidence at rare scale</b>12,288 GPUs, 2T parameters, 1M-token sequences, and loss equivalence over ~1T tokens — very few parallelism papers reach any one of these.</li>
+      <li><b>Honest by default</b>Non-additive ablations are reported as non-additive, padding is labeled analytic, the 3D memory disadvantage appears in the abstract, and the code ships in Megatron-LM.</li>
+    </ul>
+  </section>
+
+  <section class="panel limits" aria-label="Limitations">
+    <h3 class="ph">Limitations</h3>
+    <ul class="items">
+      <li><b>One vendor, one fabric</b>72-GPU NVLink domains at 900 GB/s with 100 GB/s inter-domain. On an 8-GPU HGX island the dense weight group must cross domains, changing every conclusion.</li>
+      <li><b>Convergence is extrapolated</b>Loss equivalence is shown at 31.6B over ~1T tokens; the 2T model's loss curves, token budget and final quality are never reported.</li>
+      <li><b>Baseline not matched</b>Megatron-FSDP was built by the same authors from development-branch MCore with EP-only expert sharding; there is no independent tuning.</li>
+      <li><b>Analyzed, not measured</b>GTP128, NVFP4 sharding and 166–700% padding penalties are analytic only; Muon is one run per point with CUDA graphs off.</li>
+      <li><b>No straggler test</b>The paper blames MFSDP's collapse on last-arrival waits, yet injects no slow GPU, failure or routing skew into GTP's cross-domain EGTP chains.</li>
+    </ul>
+  </section>
+
+  <div class="sh">
+    <span class="n">04</span>
+    <h2>Open questions</h2>
+    <span class="aside">what the next paper should test</span>
+  </div>
+
+  <section class="panel questions" aria-label="Questions for further exploration">
+    <div class="q-grid">
+      <p class="q"><span class="n">Q1</span>How much of the Megatron-FSDP gap survives if that baseline gets matched four-way expert sharding and the same prefetch budget?</p>
+      <p class="q"><span class="n">Q2</span>Do the C1/C2/C3 gains hold under realistic routing with a hot-expert tail, or are the forced-balanced numbers an upper bound?</p>
+      <p class="q"><span class="n">Q3</span>On an 8-GPU NVLink island, what does the (t, c, r) optimum look like — graceful HSDP-like degradation, or erased advantage?</p>
+      <p class="q"><span class="n">Q4</span>Is the schedule robust to one slow GPU, or is EGTP's advantage just a longer lookahead? A fault-injection study would tell.</p>
+    </div>
+  </section>
+
+</main>
+
+<footer class="wrap foot">
+  <a href="./2611.32057.md">↗ Markdown source</a>
+  <span>arXiv:2611.32057 · 2026-11-23</span>
+  <span class="right"><a href="https://arxiv.org/abs/2611.32057" target="_blank" rel="noopener">arXiv abstract ↗</a><br>Rendered from source markdown</span>
+</footer>
+
+<script>
+(function () {
+  "use strict";
+
+  /* reading progress */
+  var prog = document.getElementById("prog");
+  var ticking = false;
+  function paint() {
+    var el = document.documentElement;
+    var max = el.scrollHeight - el.clientHeight;
+    prog.style.width = (max > 0 ? (el.scrollTop / max) * 100 : 0) + "%";
+    ticking = false;
+  }
+  window.addEventListener("scroll", function () {
+    if (!ticking) { ticking = true; window.requestAnimationFrame(paint); }
+  }, { passive: true });
+  window.addEventListener("resize", paint, { passive: true });
+  paint();
+
+  /* ablation toggle */
+  var data = {
+    dsv4: { c1: 12.2, c2: 15.7, c3: 8.3, all: 19.8 },
+    t2:   { c1: 4.4,  c2: 2.7,  c3: 3.4, all: 5.9 }
+  };
+  var buttons = document.querySelectorAll(".seg button");
+  var rows = document.querySelectorAll(".ab-row");
+
+  function render(set) {
+    var d = data[set];
+    rows.forEach(function (row) {
+      var key = row.getAttribute("data-key");
+      var value = d[key];
+      row.querySelector(".ab-val").textContent = value.toFixed(1) + "%";
+      row.querySelector(".ab-fill").style.width = Math.min(100, (value / 20) * 100) + "%";
+    });
+  }
+
+  buttons.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var set = btn.getAttribute("data-set");
+      buttons.forEach(function (b) {
+        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+      });
+      render(set);
+    });
+  });
+})();
+</script>
+
+</body>
+</html>

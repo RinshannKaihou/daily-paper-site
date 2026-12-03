@@ -1,0 +1,650 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAVEL-KV — 16.26% of compressed requests quietly break · 2611.39925</title>
+<meta name="description" content="Request-level dashboard for RAVEL-KV: violation events in KV-cache compression, predictability before execution, and the oracle headroom.">
+<style>
+  :root{
+    --paper:#f4f1e9;
+    --card:#fffcf5;
+    --ink:#181a1d;
+    --body:#2f3338;
+    --muted:#5d6167;
+    --line:#d8d3c6;
+    --line-strong:#b8b2a3;
+    --accent:#1c4a7e;
+    --accent-soft:#e8eef6;
+    --accent-wash:rgba(28,74,126,.055);
+    --warn:#9a3412;
+    --warn-soft:#fbeee7;
+    --warn-line:#e4c0ae;
+    --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,"Helvetica Neue",Arial,"PingFang SC","Hiragino Sans GB","Noto Sans SC","Microsoft YaHei",sans-serif;
+  }
+
+  *,*::before,*::after{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    margin:0;
+    background:var(--paper);
+    color:var(--body);
+    font-family:var(--sans);
+    font-size:16px;
+    line-height:1.7;
+    -webkit-font-smoothing:antialiased;
+    text-rendering:optimizeLegibility;
+  }
+  ::selection{background:var(--accent-soft);color:var(--ink)}
+  a{color:var(--accent)}
+  a:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:2px}
+  .mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+  .sep{color:var(--line-strong)}
+
+  .wrap{width:min(95vw,1100px);margin-inline:auto;padding:86px 0 54px}
+
+  /* fixed reading nav */
+  .jump{
+    position:fixed;top:16px;left:16px;z-index:60;
+    display:inline-flex;align-items:center;gap:7px;
+    padding:8px 11px;
+    background:var(--card);
+    border:1px solid var(--line-strong);
+    border-radius:8px;
+    font:600 11.5px/1 var(--mono);
+    letter-spacing:.02em;
+    color:var(--ink);
+    text-decoration:none;
+    box-shadow:0 1px 0 rgba(24,26,29,.05);
+    transition:border-color .18s ease,color .18s ease;
+  }
+  .jump:hover{border-color:var(--accent);color:var(--accent)}
+
+  .progress{position:fixed;top:0;left:0;right:0;height:2px;z-index:70;pointer-events:none}
+  .progress i{display:block;height:100%;background:var(--accent);transform:scaleX(0);transform-origin:0 50%}
+
+  /* hero */
+  .hero{border-top:3px solid var(--ink);padding-top:20px}
+  .kicker{
+    display:flex;flex-wrap:wrap;align-items:center;gap:9px;
+    font:600 10.5px/1.4 var(--mono);
+    letter-spacing:.14em;text-transform:uppercase;color:var(--muted);
+  }
+  .kicker .dot{width:7px;height:7px;background:var(--accent);flex:none}
+  .finding{
+    margin:18px 0 16px;
+    font-size:clamp(2.05rem,5vw,4.15rem);
+    line-height:1.04;
+    letter-spacing:-.033em;
+    font-weight:750;
+    color:var(--ink);
+    text-wrap:balance;
+  }
+  .finding em{font-style:normal;color:var(--accent)}
+  .paper{
+    margin:0 0 9px;
+    max-width:78ch;
+    font-size:14.5px;
+    font-weight:600;
+    line-height:1.45;
+    letter-spacing:-.004em;
+    color:var(--ink);
+  }
+  .paper a{
+    color:inherit;text-decoration:none;
+    border-bottom:1px solid var(--line-strong);
+    transition:color .18s ease,border-color .18s ease;
+  }
+  .paper a:hover{color:var(--accent);border-color:var(--accent)}
+  .paper .ext{color:var(--accent);font-size:.85em;margin-left:2px}
+  .byline{
+    margin:0;
+    font:500 11.5px/1.7 var(--mono);
+    letter-spacing:.01em;
+    color:var(--muted);
+  }
+  .chips{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:14px 0 0;padding:0}
+  .chips li{
+    font:500 10px/1 var(--mono);
+    letter-spacing:.06em;text-transform:uppercase;
+    color:var(--muted);
+    padding:6px 8px;
+    border:1px solid var(--line);
+    border-radius:999px;
+    white-space:nowrap;
+  }
+
+  /* shared card */
+  .card{
+    min-width:0;
+    background:var(--card);
+    border:1px solid var(--line);
+    border-radius:10px;
+    padding:20px;
+  }
+  .label{
+    display:flex;align-items:center;gap:8px;
+    font:600 10px/1.4 var(--mono);
+    letter-spacing:.13em;text-transform:uppercase;color:var(--muted);
+  }
+  .label::before{content:"";width:6px;height:6px;background:var(--accent);flex:none}
+  h2{
+    margin:9px 0 0;
+    font-size:19px;
+    line-height:1.25;
+    letter-spacing:-.015em;
+    font-weight:700;
+    color:var(--ink);
+    text-wrap:balance;
+  }
+  .dek{margin:6px 0 0;font-size:13px;line-height:1.6;color:var(--muted)}
+
+  /* asset row */
+  .assets{
+    display:grid;
+    grid-template-columns:1.12fr 1fr 1fr;
+    gap:12px;
+    margin-top:26px;
+  }
+  .metric{
+    border-top:3px solid var(--accent);
+    display:flex;flex-direction:column;
+  }
+  .metric .num{
+    margin:14px 0 8px;
+    font:700 clamp(2.8rem,5vw,3.8rem)/.92 var(--mono);
+    letter-spacing:-.06em;
+    color:var(--accent);
+    font-variant-numeric:tabular-nums;
+  }
+  .metric .num .pct{font-size:.62em;letter-spacing:-.04em;margin-left:1px}
+  .metric p{margin:0}
+  .metric .context{font-size:13.5px;line-height:1.55;color:var(--body)}
+  .metric .context strong{color:var(--ink);font-weight:650}
+  .metric .foot{
+    margin-top:12px;padding-top:10px;border-top:1px solid var(--line);
+    font:500 10.5px/1.55 var(--mono);color:var(--muted);
+  }
+  .sharebar{height:4px;background:var(--line);border-radius:2px;margin-top:auto;overflow:hidden}
+  .sharebar span{display:block;height:100%;background:var(--accent)}
+  .sharelegend{
+    display:flex;justify-content:space-between;margin-top:5px;
+    font:500 9.5px/1.3 var(--mono);color:var(--muted);letter-spacing:.02em;
+  }
+
+  .why,.edge{display:flex;flex-direction:column}
+  .why p{margin:13px 0 0;font-size:15px;line-height:1.62;color:var(--ink);letter-spacing:-.005em}
+  .why .tail{
+    margin-top:auto;padding-top:10px;border-top:1px solid var(--line);
+    font:500 10px/1.5 var(--mono);letter-spacing:.05em;text-transform:uppercase;color:var(--muted);
+  }
+
+  .edge{background:var(--warn-soft);border-color:var(--warn-line);border-top:3px solid var(--warn)}
+  .edge .label{color:var(--warn)}
+  .edge .label::before{background:var(--warn)}
+  .edge p{margin:13px 0 0;font-size:13.5px;line-height:1.62;color:#3b2118;font-weight:550}
+  .edge .tail{
+    margin-top:auto;padding-top:10px;border-top:1px solid var(--warn-line);
+    font:500 10px/1.5 var(--mono);letter-spacing:.05em;text-transform:uppercase;color:var(--warn);
+  }
+
+  /* body grid */
+  .body{display:grid;grid-template-columns:repeat(12,1fr);gap:12px;margin-top:12px}
+  .method,.results,.questions{grid-column:span 12}
+  .strengths,.limits{grid-column:span 6}
+
+  .method-grid{display:grid;grid-template-columns:1.55fr .85fr;gap:28px;margin-top:16px}
+  .steps{list-style:none;margin:0;padding:0;counter-reset:s;display:grid;gap:11px}
+  .steps li{
+    counter-increment:s;position:relative;padding-left:28px;
+    font-size:13.5px;line-height:1.62;
+  }
+  .steps li::before{
+    content:counter(s,decimal-leading-zero);
+    position:absolute;left:0;top:3px;
+    font:600 10px/1.4 var(--mono);letter-spacing:.04em;color:var(--accent);
+  }
+  .steps strong{color:var(--ink);font-weight:650}
+  .eval{font-family:var(--mono);font-size:.92em;background:var(--accent-wash);padding:1px 4px;border-radius:3px;color:var(--ink);white-space:nowrap}
+  .facts{
+    border-left:1px solid var(--line);
+    padding-left:24px;
+    display:grid;grid-template-columns:1fr 1fr;gap:18px 14px;align-content:start;
+  }
+  .fact .n{display:block;font:600 1.42rem/1 var(--mono);letter-spacing:-.04em;color:var(--ink);font-variant-numeric:tabular-nums}
+  .fact .t{display:block;margin-top:5px;font:500 9.5px/1.4 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+
+  /* results */
+  .results-top{display:grid;grid-template-columns:1fr 1fr;gap:26px;margin-top:18px}
+  .results-top figure{min-width:0}
+  .results-top figure + figure{border-left:1px solid var(--line);padding-left:26px}
+  .table-cap{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:8px}
+  .table-cap h3{margin:0;font-size:12.5px;font-weight:700;letter-spacing:-.005em;color:var(--ink)}
+  .table-cap span{font:500 9px/1.4 var(--mono);letter-spacing:.09em;text-transform:uppercase;color:var(--muted);text-align:right}
+  .table-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  table{width:100%;border-collapse:collapse;min-width:300px}
+  thead th{
+    padding:0 0 7px;border-bottom:1px solid var(--line-strong);
+    font:600 9.5px/1.4 var(--mono);letter-spacing:.07em;text-transform:uppercase;color:var(--muted);
+    text-align:right;white-space:nowrap;
+  }
+  thead th:first-child{text-align:left}
+  tbody th,tbody td{padding:8px 0;border-bottom:1px solid var(--line);text-align:right;vertical-align:top}
+  tbody tr:last-child th,tbody tr:last-child td{border-bottom:none}
+  tbody th{
+    text-align:left;font:600 12px/1.5 var(--sans);color:var(--ink);
+    white-space:nowrap;padding-right:8px;
+  }
+  tbody td{font:500 12px/1.4 var(--mono);font-variant-numeric:tabular-nums;color:var(--body)}
+  tbody tr:hover th,tbody tr:hover td{background:var(--accent-wash)}
+  .vcell .bar{display:block;height:2px;background:var(--accent);opacity:.42;margin:4px 0 0 auto;border-radius:1px}
+  .gap td{color:var(--muted);font-size:11.5px}
+  figcaption{
+    margin-top:9px;
+    font-size:11.5px;line-height:1.55;color:var(--muted);
+  }
+
+  .findings{
+    list-style:none;counter-reset:f;
+    display:grid;grid-template-columns:repeat(3,1fr);gap:18px;
+    margin:20px 0 0;padding:0;
+  }
+  .findings li{
+    counter-increment:f;
+    border-top:1px solid var(--line-strong);
+    padding-top:10px;
+    font-size:12.5px;line-height:1.6;
+  }
+  .findings li::before{
+    content:"0" counter(f);
+    display:block;margin-bottom:5px;
+    font:600 9.5px/1 var(--mono);letter-spacing:.1em;color:var(--accent);
+  }
+  .findings strong{color:var(--ink);font-weight:700}
+
+  .aftermath{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:20px}
+  .panel{
+    min-width:0;
+    background:#f8f5ed;
+    border:1px solid var(--line);
+    border-radius:8px;
+    padding:15px 16px 14px;
+  }
+  .pstats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:12px}
+  .pv{display:block;font:600 1.28rem/1.1 var(--mono);letter-spacing:-.035em;color:var(--ink);font-variant-numeric:tabular-nums}
+  .pl{display:block;margin-top:4px;font:500 9px/1.45 var(--mono);letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+  .note{margin:12px 0 0;font-size:11px;line-height:1.55;color:var(--muted)}
+
+  .hrow{margin-top:13px}
+  .hmeta{display:flex;align-items:baseline;justify-content:space-between;gap:10px;font-size:11.5px;font-weight:600;color:var(--ink)}
+  .hval{font:600 13px/1 var(--mono);letter-spacing:-.02em;color:var(--accent)}
+  .track{height:7px;background:#e6e1d5;border-radius:2px;margin:6px 0 5px;overflow:hidden}
+  .track i{display:block;height:100%;background:var(--accent)}
+  .track.alt i{background:#8e8a7f}
+  .hsub{font:500 9.5px/1.45 var(--mono);letter-spacing:.01em;color:var(--muted)}
+
+  /* strengths / limits */
+  .panel-list{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:9px}
+  .panel-list li{position:relative;padding-left:15px;font-size:12.5px;line-height:1.62}
+  .panel-list li::before{
+    content:"";position:absolute;left:0;top:.58em;
+    width:5px;height:5px;background:var(--accent);
+  }
+  .limits .panel-list li::before{background:var(--line-strong);border:1px solid var(--muted);width:6px;height:6px;top:.52em}
+  .panel-list strong{color:var(--ink);font-weight:650}
+
+  /* questions */
+  .questions ol{
+    list-style:none;counter-reset:q;
+    display:grid;grid-template-columns:1fr 1fr;gap:0 30px;
+    margin:14px 0 0;padding:0;
+  }
+  .questions li{
+    counter-increment:q;
+    position:relative;padding:12px 0 12px 30px;
+    border-top:1px solid var(--line);
+    font-size:12.5px;line-height:1.62;
+  }
+  .questions li::before{
+    content:counter(q,decimal-leading-zero);
+    position:absolute;left:0;top:13px;
+    font:600 9.5px/1 var(--mono);letter-spacing:.06em;color:var(--accent);
+  }
+
+  /* footer */
+  .foot{
+    display:flex;flex-wrap:wrap;align-items:center;gap:10px 22px;
+    margin-top:30px;padding-top:16px;
+    border-top:1px solid var(--line-strong);
+    font:500 11px/1.6 var(--mono);
+  }
+  .foot a{color:var(--ink);text-decoration:none;border-bottom:1px solid transparent}
+  .foot a:hover{color:var(--accent);border-color:var(--accent)}
+  .foot .footnote{margin-left:auto;color:var(--muted);font-size:10px}
+
+  /* entrance, above the fold only */
+  @keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+  .hero{animation:rise .55s cubic-bezier(.2,.7,.2,1) both}
+  .assets .card{animation:rise .55s cubic-bezier(.2,.7,.2,1) both}
+  .assets .card:nth-child(1){animation-delay:.08s}
+  .assets .card:nth-child(2){animation-delay:.14s}
+  .assets .card:nth-child(3){animation-delay:.2s}
+
+  @media (prefers-reduced-motion: reduce){
+    *{animation:none !important;transition:none !important;scroll-behavior:auto !important}
+    .progress i{transform:scaleX(0) !important}
+  }
+
+  @media (max-width:980px){
+    .assets{grid-template-columns:1fr 1fr}
+    .metric{grid-column:span 2}
+    .method-grid{grid-template-columns:1fr;gap:18px}
+    .facts{border-left:0;border-top:1px solid var(--line);padding-left:0;padding-top:16px;grid-template-columns:repeat(4,1fr)}
+    .results-top{grid-template-columns:1fr;gap:20px}
+    .results-top figure + figure{border-left:0;border-top:1px solid var(--line);padding-left:0;padding-top:18px}
+    .aftermath{grid-template-columns:1fr}
+  }
+
+  @media (max-width:720px){
+    .wrap{width:min(94vw,1100px);padding-top:74px}
+    .jump{top:12px;left:12px;font-size:10.5px;padding:7px 9px}
+    .hero{padding-top:16px}
+    .finding{margin-top:14px}
+    .byline{font-size:10.5px}
+    .assets{grid-template-columns:1fr}
+    .metric{grid-column:auto}
+    .card{padding:17px}
+    .strengths,.limits{grid-column:span 12}
+    .findings{grid-template-columns:1fr;gap:14px}
+    .facts{grid-template-columns:1fr 1fr}
+    .pstats{grid-template-columns:1fr 1fr;gap:12px}
+    .pstats > div:last-child{grid-column:1 / -1;border-top:1px solid var(--line);padding-top:10px}
+    .questions ol{grid-template-columns:1fr}
+    .questions li{padding-top:11px;padding-bottom:11px}
+    .foot{font-size:10.5px}
+    .foot .footnote{margin-left:0;width:100%}
+    .table-cap{flex-direction:column;align-items:flex-start;gap:2px}
+    .table-cap span{text-align:left}
+  }
+</style>
+</head>
+<body>
+
+<div class="progress" aria-hidden="true"><i></i></div>
+<a class="jump" href="./index.html">↩ This week's digest</a>
+
+<main class="wrap">
+
+  <header class="hero">
+    <div class="kicker">
+      <span class="dot" aria-hidden="true"></span>
+      <span>RAVEL-KV</span>
+      <span class="sep">/</span>
+      <span>Request-level KV-cache risk</span>
+      <span class="sep">/</span>
+      <span>2611.39925</span>
+    </div>
+
+    <h1 class="finding"><em>16.26%</em> of compressed request–configuration pairs quietly lose more than 0.10 absolute score — while the averages look fine.</h1>
+
+    <p class="paper">
+      <a href="https://arxiv.org/abs/2611.39925" target="_blank" rel="noopener">RAVEL-KV: Request-Level Analysis of Violation Events in KV-Cache Compression<span class="ext">↗</span></a>
+    </p>
+    <p class="byline">Saim Rehman <span class="sep">·</span> Muhammad Shafique <span class="sep">—</span> eBRAIN Lab, NYU Abu Dhabi <span class="sep">·</span> <time datetime="2026-11-23">23 Nov 2026</time></p>
+
+    <ul class="chips" aria-label="Topics">
+      <li>KV-cache compression</li>
+      <li>Long-context inference</li>
+      <li>Reliability</li>
+      <li>Risk prediction</li>
+      <li>Calibration</li>
+    </ul>
+  </header>
+
+  <section class="assets" aria-label="Key assets">
+
+    <article class="card metric">
+      <div class="label">Key metric / tail share</div>
+      <div class="num">16.26<span class="pct">%</span></div>
+      <p class="context">of <strong>26,620</strong> compressed request–configuration pairs drop more than <strong>0.10</strong> absolute score against the same request's FullKV answer.</p>
+      <div class="sharebar" aria-hidden="true"><span style="width:16.26%"></span></div>
+      <div class="sharelegend" aria-hidden="true"><span>0</span><span>all 26,620 pairs</span></div>
+      <p class="foot">SnapKV at 4,096 tokens averages just 0.0026 below FullKV — and still violates on 1.13% of requests.</p>
+    </article>
+
+    <article class="card why">
+      <div class="label">Why it matters</div>
+      <p>Turns KV-cache compression from a leaderboard average into per-request tail risk — and shows the dangerous cases are identifiable before execution.</p>
+      <div class="tail">Relevance → silent failure / model-side degradation</div>
+    </article>
+
+    <article class="card edge">
+      <div class="label">Critical edge</div>
+      <p>The classifier never runs closed loop: no chosen threshold, no realized saving–violation pair, no false-positive cost — and no test on an unseen mechanism or budget.</p>
+      <div class="tail">From Critical Assessment</div>
+    </article>
+
+  </section>
+
+  <div class="body">
+
+    <article class="card method">
+      <div class="label">01 / Method</div>
+      <h2>A matched grid, scored inside each request</h2>
+      <p class="dek">Every compressed generation is compared to the same request's FullKV output — not to a cross-task average.</p>
+
+      <div class="method-grid">
+        <ol class="steps">
+          <li><strong>Workload.</strong> 1,331 English LongBench requests across nine tasks; prompts are kept only at 1,500–16,000 tokens under both the Mistral and Qwen tokenizers.</li>
+          <li><strong>Matched grid.</strong> FullKV plus 20 compressed configurations — SnapKV, PyramidKV, Ada-KV and L2Norm at budgets of 256–4,096 tokens — for 27,951 scored generations.</li>
+          <li><strong>Within-request risk.</strong> Degradation is <span class="eval">D(r,p) = max(0, Q_full − Q_p)</span>; a violation is D &gt; 0.10. Saving is nominal (<span class="eval">1 − min(B,L)/L</span>), not measured GPU memory.</li>
+          <li><strong>Pre-execution prediction.</strong> A histogram gradient-boosted classifier uses task, mechanism, budget, length, ratios and lexical shape, validated with 5 repeats of 5-fold CV grouped by request ID.</li>
+          <li><strong>Oracle.</strong> Per request, take the highest-saving candidate with D ≤ 0.10, otherwise fall back to FullKV.</li>
+        </ol>
+
+        <aside class="facts" aria-label="Study at a glance">
+          <div class="fact"><span class="n">1,331</span><span class="t">requests</span></div>
+          <div class="fact"><span class="n">21</span><span class="t">configurations</span></div>
+          <div class="fact"><span class="n">27,951</span><span class="t">generations</span></div>
+          <div class="fact"><span class="n">26,620</span><span class="t">compressed pairs</span></div>
+        </aside>
+      </div>
+    </article>
+
+    <article class="card results">
+      <div class="label">02 / Results</div>
+      <h2>Equal budgets, unequal risk</h2>
+      <p class="dek">The mean can stay flat while a sixth of requests fall off a cliff.</p>
+
+      <div class="results-top">
+
+        <figure>
+          <div class="table-cap">
+            <h3>Violation rate by mechanism</h3>
+            <span>% of requests &gt; 0.10 drop</span>
+          </div>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Mechanism</th>
+                  <th scope="col">256 tok</th>
+                  <th scope="col">4,096 tok</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">SnapKV</th>
+                  <td class="vcell"><span class="v">16.30%</span><span class="bar" style="width:16.30%" aria-hidden="true"></span></td>
+                  <td class="vcell"><span class="v">1.13%</span><span class="bar" style="width:1.13%" aria-hidden="true"></span></td>
+                </tr>
+                <tr>
+                  <th scope="row">Ada-KV</th>
+                  <td class="vcell"><span class="v">15.85%</span><span class="bar" style="width:15.85%" aria-hidden="true"></span></td>
+                  <td class="vcell"><span class="v">1.65%</span><span class="bar" style="width:1.65%" aria-hidden="true"></span></td>
+                </tr>
+                <tr>
+                  <th scope="row">PyramidKV</th>
+                  <td class="vcell"><span class="v">17.66%</span><span class="bar" style="width:17.66%" aria-hidden="true"></span></td>
+                  <td class="vcell"><span class="v">1.65%</span><span class="bar" style="width:1.65%" aria-hidden="true"></span></td>
+                </tr>
+                <tr>
+                  <th scope="row">L2Norm</th>
+                  <td class="vcell"><span class="v">59.05%</span><span class="bar" style="width:59.05%" aria-hidden="true"></span></td>
+                  <td class="vcell"><span class="v">18.03%</span><span class="bar" style="width:18.03%" aria-hidden="true"></span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <figcaption>Same 1,331 requests, same 0.10 tolerance. At 4,096 tokens the three competitive policies span only 0.52 points — with no confidence intervals reported.</figcaption>
+        </figure>
+
+        <figure>
+          <div class="table-cap">
+            <h3>L2Norm mean score by budget</h3>
+            <span>FullKV = 0.5115</span>
+          </div>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Metric</th>
+                  <th scope="col">4,096</th>
+                  <th scope="col">2,048</th>
+                  <th scope="col">1,024</th>
+                  <th scope="col">512</th>
+                  <th scope="col">256</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Mean</th>
+                  <td>0.4113</td>
+                  <td>0.3184</td>
+                  <td>0.2335</td>
+                  <td>0.1745</td>
+                  <td>0.1381</td>
+                </tr>
+                <tr class="gap">
+                  <th scope="row">Gap vs FullKV</th>
+                  <td>−0.1002</td>
+                  <td>−0.1931</td>
+                  <td>−0.2780</td>
+                  <td>−0.3370</td>
+                  <td>−0.3734</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <figcaption>A magnitude-based control, not a competitive eviction policy: its mean already falls more than 0.10 below FullKV at every budget shown.</figcaption>
+        </figure>
+
+      </div>
+
+      <ol class="findings">
+        <li><strong>The mean is not the risk.</strong> SnapKV at 4,096 scores 0.5089 versus FullKV's 0.5115 — a 0.0026 gap — yet 1.13% of its requests still lose more than 0.10.</li>
+        <li><strong>Same budget, different worlds.</strong> At 256 tokens violations run from 15.85% (Ada-KV) to 59.05% (L2Norm); the ranking of policies is budget-dependent.</li>
+        <li><strong>One request, three wrong answers.</strong> On a PassageRetrieval-en prompt at 512 tokens (96.33% nominal saving), FullKV and SnapKV return the right paragraph; Ada-KV, PyramidKV and L2Norm do not.</li>
+      </ol>
+
+      <div class="aftermath">
+
+        <div class="panel">
+          <div class="label">Headroom vs. trap</div>
+          <div class="hrow">
+            <div class="hmeta"><span>Risk-constrained oracle</span><span class="hval">94.17%</span></div>
+            <div class="track" aria-hidden="true"><i style="width:94.17%"></i></div>
+            <div class="hsub">nominal saving · 0 violations · 0.15% FullKV fallback</div>
+          </div>
+          <div class="hrow">
+            <div class="hmeta"><span>Naive open-loop selector</span><span class="hval">95.57%</span></div>
+            <div class="track alt" aria-hidden="true"><i style="width:95.57%"></i></div>
+            <div class="hsub">nominal saving · 15.78% violations</div>
+          </div>
+          <p class="note">+1.4 points of saving buys roughly 15.8 points of violation. Saving is algorithmic, not measured GPU memory or latency.</p>
+        </div>
+
+        <div class="panel">
+          <div class="label">Pre-execution classifier · offline</div>
+          <div class="pstats">
+            <div><span class="pv">0.8719</span><span class="pl">AUROC ± 0.0026</span></div>
+            <div><span class="pv">0.5941</span><span class="pl">AUPRC ± 0.0098</span></div>
+            <div><span class="pv">3.65×</span><span class="pl">lift over 0.1626 base rate</span></div>
+          </div>
+          <p class="note">Five repeats of five-fold CV grouped by request ID. Useful signal — but never evaluated as the gate it is meant to become.</p>
+        </div>
+
+      </div>
+    </article>
+
+    <article class="card strengths">
+      <div class="label">03 / Strengths</div>
+      <h2>What earns trust</h2>
+      <ul class="panel-list">
+        <li>Every compressed output is labeled against the <strong>same request's</strong> FullKV answer — 4 mechanisms × 5 budgets, 27,951 completed generations, not a sample.</li>
+        <li><strong>Request-grouped 5×5 CV</strong> blocks configuration leakage; five repeats come with standard deviations (AUROC range 0.8685–0.8755).</li>
+        <li>The oracle reframes the question cleanly: <strong>94.17% saving at zero violations</strong>, 0.15% fallback, turns “is compression safe?” into “can we identify safe candidates?”</li>
+        <li>The negative control preempts the obvious objection: naive quality maximization buys 95.57% saving at <strong>15.78% violations</strong>.</li>
+        <li>Scope is stated plainly: no GPU-memory claim, the oracle labeled an upper bound, single-model and missing-DynamicKV limits acknowledged.</li>
+      </ul>
+    </article>
+
+    <article class="card limits">
+      <div class="label">04 / Limitations</div>
+      <h2>Where it thins out</h2>
+      <ul class="panel-list">
+        <li><strong>One model, nine English tasks, one δ, one 1.5K–16K window.</strong> Nothing on 32K+ contexts, where KV pressure actually bites hardest.</li>
+        <li><strong>Saving is nominal.</strong> No latency, throughput, peak memory or energy — the practical worth of the 94.17% headroom is unquantified.</li>
+        <li><strong>Offline metrics only.</strong> No operating threshold, no closed-loop policy, no leave-one-mechanism-out or unseen-budget test.</li>
+        <li><strong>L2Norm supplies the loudest contrast.</strong> The three real policies differ by 0.52 points at 4,096, reported without intervals; δ = 0.10 is absolute across ROUGE, F1, accuracy and count scores.</li>
+        <li><strong>No feature ablation.</strong> Task identity may be doing the work — nine task priors could look like learned mechanism×budget structure.</li>
+      </ul>
+    </article>
+
+    <article class="card questions">
+      <div class="label">05 / Open questions</div>
+      <h2>What the grid can't answer yet</h2>
+      <ol>
+        <li>How does the 16.26% headline move with δ (0.02–0.20), and when degradation is expressed <em>relative</em> to each task's metric scale?</li>
+        <li>At a threshold tuned for 1% violations, what realized saving does the classifier deliver — and does it beat a fixed 2,048-token SnapKV policy after false-positive fallbacks?</li>
+        <li>How much AUROC survives removing task identity, and does the predictor transfer to an unseen mechanism (H2O, KIVI, RocketKV) or budget?</li>
+        <li>On a GQA-heavy 70B at 32K–128K tokens, does nominal retained-token saving become measured serving cost — or does head-level redundancy erase the gain?</li>
+      </ol>
+    </article>
+
+  </div>
+
+  <footer class="foot">
+    <a href="./2611.39925.md">↗ Markdown source</a>
+    <a href="https://arxiv.org/abs/2611.39925" target="_blank" rel="noopener">arXiv:2611.39925</a>
+    <span class="footnote">Compiled from the bilingual summary · not browser-verified</span>
+  </footer>
+
+</main>
+
+<script>
+  (function () {
+    var bar = document.querySelector('.progress i');
+    if (!bar) return;
+    var ticking = false;
+    function paint() {
+      var doc = document.documentElement;
+      var max = doc.scrollHeight - doc.clientHeight;
+      var p = max > 0 ? doc.scrollTop / max : 0;
+      bar.style.transform = 'scaleX(' + Math.min(1, Math.max(0, p)) + ')';
+      ticking = false;
+    }
+    window.addEventListener('scroll', function () {
+      if (!ticking) {
+        ticking = true;
+        window.requestAnimationFrame(paint);
+      }
+    }, { passive: true });
+    window.addEventListener('resize', paint);
+    paint();
+  })();
+</script>
+
+</body>
+</html>

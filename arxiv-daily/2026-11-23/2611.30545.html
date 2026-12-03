@@ -1,0 +1,704 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2611.30545 — Reproducible by Seed? Not on GPUs</title>
+<meta name="description" content="Dashboard for arXiv 2611.30545: fixing prompt and seed does not fix a text-to-image output — batch composition, precision and GPU change the image, and the replays prove it is not sampling noise.">
+<style>
+  :root{
+    --paper:#faf9f4;
+    --card:#fffefb;
+    --ink:#111518;
+    --body:#333c41;
+    --muted:#626b71;
+    --line:#e5dfd3;
+    --line-strong:#c9c2b3;
+    --accent:#1c4ed8;
+    --accent-soft:#edf1ff;
+    --warn:#9b3a2b;
+    --warn-soft:#fbf1ed;
+    --mono:ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    --sans:-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  }
+  *{box-sizing:border-box;}
+  html{scroll-behavior:auto;}
+  body{
+    margin:0;
+    background:var(--paper);
+    color:var(--ink);
+    font-family:var(--sans);
+    font-size:16px;
+    line-height:1.62;
+    -webkit-font-smoothing:antialiased;
+    text-rendering:optimizeLegibility;
+  }
+  ::selection{background:var(--accent-soft);color:var(--ink);}
+  a{color:inherit;text-decoration-color:var(--line-strong);text-underline-offset:3px;}
+  a:hover{color:var(--accent);text-decoration-color:var(--accent);}
+  .page{width:min(95vw,1100px);margin:0 auto;padding:4.15rem 0 0;}
+
+  .progress{position:fixed;top:0;left:0;height:2px;width:0;background:var(--accent);z-index:70;}
+  .digest-nav{position:fixed;top:0;left:0;z-index:60;padding:.72rem .9rem;}
+  .digest-nav a{
+    display:inline-flex;align-items:center;gap:.4rem;
+    background:var(--paper);border:1px solid var(--line-strong);
+    padding:.34rem .62rem;font-size:.72rem;line-height:1.2;
+    letter-spacing:.01em;text-decoration:none;color:var(--muted);
+  }
+  .digest-nav a:hover{border-color:var(--accent);color:var(--accent);}
+
+  /* HERO */
+  .hero{border-top:2px solid var(--ink);padding-top:1.15rem;}
+  .eyebrow{
+    display:flex;justify-content:space-between;align-items:center;gap:.7rem 1rem;flex-wrap:wrap;
+    font-size:.66rem;font-weight:700;letter-spacing:.15em;text-transform:uppercase;color:var(--accent);
+  }
+  .eyebrow-main{display:inline-flex;align-items:center;gap:.55rem;}
+  .eyebrow-main i{width:7px;height:7px;background:var(--accent);display:inline-block;flex:none;}
+  .eyebrow-id{
+    font-family:var(--mono);font-size:.66rem;letter-spacing:.06em;
+    color:var(--muted);font-weight:500;text-transform:none;
+  }
+  h1.finding{
+    margin:.95rem 0 0;
+    font-size:clamp(2.45rem,6.15vw,4.7rem);
+    line-height:1.02;
+    letter-spacing:-.038em;
+    font-weight:800;
+    text-wrap:balance;
+  }
+  .finding .line{display:block;}
+  .finding .hit{color:var(--accent);}
+  .meta{
+    margin-top:1.75rem;padding-top:1rem;border-top:1px solid var(--line);
+    display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.75rem 1.6rem;align-items:end;
+  }
+  .paper-title{margin:0;font-size:.94rem;line-height:1.42;font-weight:650;letter-spacing:-.005em;}
+  .paper-title a{text-decoration:none;border-bottom:1px solid var(--line-strong);}
+  .paper-title a:hover{border-color:var(--accent);}
+  .byline{margin:.42rem 0 0;font-size:.79rem;color:var(--muted);line-height:1.55;}
+  .byline .sep{margin:0 .42rem;color:var(--line-strong);}
+  .byline .date{font-family:var(--mono);font-size:.72rem;letter-spacing:.02em;}
+  .chips{display:flex;flex-wrap:wrap;gap:.35rem;justify-content:flex-end;}
+  .chip{
+    font-size:.61rem;letter-spacing:.07em;text-transform:uppercase;
+    border:1px solid var(--line-strong);padding:.22rem .46rem;color:var(--muted);white-space:nowrap;
+  }
+
+  /* ASSETS */
+  .assets{
+    margin-top:2rem;
+    display:grid;grid-template-columns:1.16fr 1fr 1fr;gap:1px;
+    background:var(--line);border:1px solid var(--line);
+  }
+  .asset{background:var(--card);padding:1.1rem 1.2rem 1.15rem;display:flex;flex-direction:column;min-width:0;}
+  .asset--metric{box-shadow:inset 0 3px 0 var(--accent);}
+  .asset--edge{background:var(--warn-soft);box-shadow:inset 0 3px 0 var(--warn);}
+  .card-label{
+    display:flex;justify-content:space-between;align-items:baseline;gap:.5rem;
+    font-size:.62rem;font-weight:700;letter-spacing:.17em;text-transform:uppercase;color:var(--muted);
+  }
+  .asset--metric .card-label{color:var(--accent);}
+  .asset--edge .card-label{color:var(--warn);}
+  .card-label .label-sub{
+    font-family:var(--mono);font-size:.59rem;letter-spacing:.02em;
+    text-transform:none;font-weight:500;color:var(--muted);text-align:right;
+  }
+  .metric-figure{
+    display:flex;align-items:baseline;gap:.6rem;
+    margin:.6rem 0 .55rem;color:var(--accent);line-height:1;
+  }
+  .metric-figure .zero{
+    font-family:var(--mono);font-weight:600;
+    font-size:clamp(3.6rem,7vw,5.3rem);line-height:.8;letter-spacing:-.07em;
+    font-variant-numeric:tabular-nums;
+  }
+  .metric-figure .of{
+    font-family:var(--mono);font-size:.88rem;color:var(--muted);line-height:1.2;
+  }
+  .metric-figure .of b{
+    display:block;font-size:1.42rem;color:var(--ink);letter-spacing:-.035em;font-weight:600;
+  }
+  .metric-context{margin:0;font-size:.82rem;line-height:1.52;color:#3f484c;}
+  .metric-context strong{font-weight:680;color:var(--ink);}
+  .asset-foot{
+    margin-top:auto;padding-top:.72rem;border-top:1px solid var(--line);
+    font-size:.67rem;line-height:1.45;color:var(--muted);
+  }
+  .asset--edge .asset-foot{border-color:#e8d1c9;color:#7d4a3f;}
+  .why-text{margin:.65rem 0 0;font-size:.95rem;line-height:1.5;font-weight:550;letter-spacing:-.005em;}
+  .edge-text{margin:.65rem 0 0;font-size:.86rem;line-height:1.52;color:#4a241c;}
+
+  /* BODY */
+  .body{margin-top:2.5rem;display:grid;grid-template-columns:repeat(12,1fr);gap:1.25rem;}
+  .card{background:var(--card);border:1px solid var(--line);padding:1.35rem 1.4rem 1.5rem;min-width:0;}
+  .card--wide{grid-column:span 12;}
+  .card--half{grid-column:span 6;}
+  .section-head{display:flex;align-items:baseline;gap:.7rem;border-bottom:1px solid var(--line);padding-bottom:.6rem;margin-bottom:1.1rem;}
+  .sec-index{font-family:var(--mono);font-size:.7rem;font-weight:600;color:var(--accent);letter-spacing:.02em;flex:none;}
+  .section-head h2{margin:0;font-size:1rem;font-weight:750;letter-spacing:.1em;text-transform:uppercase;}
+  .sec-note{margin-left:auto;font-size:.66rem;color:var(--muted);letter-spacing:.02em;text-align:right;line-height:1.4;}
+
+  /* METHODOLOGY */
+  .method-grid{display:grid;grid-template-columns:1.45fr .8fr;gap:2rem;}
+  .method-body p{margin:0 0 .8rem;font-size:.87rem;line-height:1.64;color:var(--body);}
+  .method-body p:last-child{margin-bottom:0;}
+  .method-body strong{font-weight:680;color:var(--ink);}
+  .coverage{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);border:1px solid var(--line);align-self:start;}
+  .cov{background:var(--card);padding:.8rem .85rem .9rem;}
+  .cov-n{
+    display:block;font-family:var(--mono);font-size:1.5rem;font-weight:600;
+    letter-spacing:-.04em;line-height:1.1;color:var(--accent);
+  }
+  .cov-l{display:block;margin-top:.1rem;font-size:.65rem;line-height:1.35;color:var(--muted);}
+  .coverage-note{
+    grid-column:1/-1;background:var(--card);padding:.65rem .85rem;
+    font-size:.67rem;line-height:1.45;color:var(--muted);
+  }
+  .coverage-note strong{color:var(--ink);font-weight:650;}
+
+  .ledger{margin-top:1.6rem;border-top:1px solid var(--line);padding-top:1rem;}
+  .ledger-title{
+    display:flex;align-items:baseline;gap:.6rem;flex-wrap:wrap;margin-bottom:.55rem;
+    font-size:.63rem;letter-spacing:.13em;text-transform:uppercase;font-weight:750;
+  }
+  .ledger-title span{font-size:.63rem;letter-spacing:.02em;text-transform:none;color:var(--muted);font-weight:500;}
+  .table-wrap{overflow-x:auto;}
+  .tbl{width:100%;border-collapse:collapse;font-size:.79rem;}
+  .tbl caption{caption-side:top;text-align:left;font-size:.7rem;color:var(--muted);padding-bottom:.45rem;}
+  .tbl th{
+    text-align:left;font-size:.59rem;letter-spacing:.09em;text-transform:uppercase;
+    color:var(--muted);font-weight:700;padding:0 .5rem .4rem 0;border-bottom:1px solid var(--line-strong);
+    white-space:nowrap;
+  }
+  .tbl td{padding:.48rem .5rem .48rem 0;border-bottom:1px solid var(--line);vertical-align:top;line-height:1.5;}
+  .tbl th:last-child,.tbl td:last-child{padding-right:0;}
+  .tbl tr:last-child td{border-bottom:none;}
+  .tbl .arm{font-family:var(--mono);font-size:.72rem;font-weight:600;white-space:nowrap;}
+  .tbl .ok{color:var(--accent);font-weight:650;}
+  .tbl .zeroed{color:var(--warn);font-weight:650;}
+
+  /* RESULTS */
+  .chart-head{
+    display:flex;justify-content:space-between;align-items:center;gap:.8rem;flex-wrap:wrap;
+    margin-bottom:.75rem;
+  }
+  .seg{display:flex;flex-wrap:wrap;gap:.35rem;}
+  .seg button{
+    font:inherit;font-size:.71rem;line-height:1.2;cursor:pointer;
+    padding:.34rem .58rem;border:1px solid var(--line-strong);background:var(--card);color:#3f484c;
+  }
+  .seg button:hover{border-color:var(--accent);color:var(--accent);}
+  .seg button[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:#fff;}
+  .seg button:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
+  .seg-note{font-size:.67rem;color:var(--muted);font-family:var(--mono);}
+
+  .chart{display:grid;gap:.15rem;}
+  .bar-row{
+    display:grid;grid-template-columns:minmax(180px,250px) 1fr 56px;
+    align-items:center;gap:.75rem;padding:.42rem 0;border-bottom:1px solid #f0ece3;
+  }
+  .bar-row:last-child{border-bottom:none;}
+  .bar-row[hidden]{display:none;}
+  .bar-label{min-width:0;}
+  .bar-label .model{display:block;font-size:.8rem;font-weight:680;letter-spacing:-.005em;line-height:1.35;}
+  .bar-label .setting{display:block;font-family:var(--mono);font-size:.62rem;color:var(--muted);line-height:1.4;margin-top:.1rem;}
+  .tag{
+    display:inline-block;margin-left:.35rem;font-size:.52rem;font-weight:700;letter-spacing:.06em;
+    vertical-align:.08em;padding:.06rem .24rem;border:1px solid currentColor;
+  }
+  .tag--ar{color:var(--warn);}
+  .tag--d{color:var(--muted);}
+  .bar-track{position:relative;height:15px;background:#f2eee5;border-right:1px dashed var(--line-strong);}
+  .bar-fill{display:block;height:100%;background:var(--accent);width:calc(var(--ssim) * 100%);min-width:2px;}
+  .bar-value{
+    font-family:var(--mono);font-size:.8rem;font-weight:600;text-align:right;
+    font-variant-numeric:tabular-nums;
+  }
+  .bar-row--edge .bar-fill{background:var(--warn);}
+  .bar-row--edge .bar-value{color:var(--warn);}
+  .bar-axis{
+    display:grid;grid-template-columns:minmax(180px,250px) 1fr 56px;
+    gap:.75rem;align-items:center;padding-top:.3rem;
+  }
+  .bar-axis .axis{display:flex;justify-content:space-between;font-family:var(--mono);font-size:.59rem;color:var(--muted);}
+  .chart-note{margin:.8rem 0 0;font-size:.7rem;line-height:1.55;color:var(--muted);max-width:88ch;}
+  .chart-note strong{color:var(--ink);font-weight:650;}
+
+  .results-split{display:grid;grid-template-columns:1.12fr .88fr;gap:1.5rem;margin-top:1.7rem;border-top:1px solid var(--line);padding-top:1.4rem;}
+  .subhead{
+    margin:0 0 .8rem;font-size:.63rem;letter-spacing:.13em;text-transform:uppercase;
+    font-weight:750;color:var(--ink);
+  }
+  .rank{list-style:none;margin:0;padding:0;display:grid;gap:.7rem;counter-reset:none;}
+  .rank li{display:grid;grid-template-columns:1.35rem 1fr;gap:.55rem;align-items:start;}
+  .rank-n{
+    font-family:var(--mono);font-size:.7rem;font-weight:600;color:var(--accent);
+    line-height:1.55;padding-top:.03rem;
+  }
+  .rank strong{display:block;font-size:.84rem;font-weight:680;line-height:1.4;}
+  .rank p{margin:.1rem 0 0;font-size:.73rem;line-height:1.5;color:var(--muted);}
+  .rank .scale{
+    font-family:var(--mono);font-size:.58rem;letter-spacing:.06em;color:var(--accent);
+    text-transform:uppercase;margin-left:.35rem;
+  }
+
+  .case{
+    background:var(--ink);color:#f5f1e6;padding:1.1rem 1.15rem 1.15rem;
+    display:flex;flex-direction:column;
+  }
+  .case .case-label{
+    font-size:.6rem;letter-spacing:.15em;text-transform:uppercase;font-weight:700;
+    color:#9fb4ff;display:flex;justify-content:space-between;gap:.5rem;flex-wrap:wrap;
+  }
+  .case h3{margin:.55rem 0 .1rem;font-size:.9rem;font-weight:650;line-height:1.4;letter-spacing:-.005em;}
+  .case .case-sub{font-family:var(--mono);font-size:.63rem;color:#a7a293;line-height:1.45;}
+  .case-pair{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:#3a3d3f;margin-top:.9rem;border:1px solid #3a3d3f;}
+  .case-cell{background:#171b1f;padding:.7rem .7rem .8rem;}
+  .case-cell .n{font-family:var(--mono);font-size:1.75rem;font-weight:600;letter-spacing:-.05em;line-height:1;color:#fff;}
+  .case-cell .n.bad{color:#f0a08c;}
+  .case-cell .k{display:block;font-size:.58rem;letter-spacing:.1em;text-transform:uppercase;color:#a7a293;margin-bottom:.35rem;}
+  .case-cell p{margin:.4rem 0 0;font-size:.7rem;line-height:1.45;color:#d9d5c9;}
+  .case-foot{margin-top:auto;padding-top:.85rem;font-size:.66rem;line-height:1.5;color:#a7a293;}
+  .case-foot strong{color:#f5f1e6;font-weight:650;}
+
+  .rootcause{margin-top:1.7rem;border-top:1px solid var(--line);padding-top:1.1rem;}
+  .rootcause .tbl td:first-child{font-weight:650;white-space:nowrap;}
+  .rootcause .tbl td{font-size:.76rem;}
+
+  /* PANELS */
+  .panel-list{list-style:none;margin:0;padding:0;display:grid;gap:.62rem;}
+  .panel-list li{position:relative;padding-left:1rem;font-size:.8rem;line-height:1.55;color:var(--body);}
+  .panel-list li::before{content:"";position:absolute;left:0;top:.58em;width:5px;height:5px;}
+  .strengths li::before{background:var(--accent);}
+  .limits li::before{background:var(--warn);}
+  .panel-list strong{color:var(--ink);font-weight:650;}
+
+  /* QUESTIONS */
+  .q-grid{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:.75rem 1.8rem;}
+  .q-grid li{position:relative;padding-left:1.55rem;font-size:.79rem;line-height:1.55;color:var(--body);}
+  .q-num{
+    position:absolute;left:0;top:.05rem;font-family:var(--mono);font-size:.66rem;
+    color:var(--accent);font-weight:600;
+  }
+
+  /* FOOT */
+  .foot{
+    margin-top:2rem;padding:1.1rem 0 2rem;border-top:2px solid var(--ink);
+    display:flex;justify-content:space-between;align-items:baseline;gap:1rem;flex-wrap:wrap;
+    font-size:.75rem;color:var(--muted);
+  }
+  .foot .stamp{font-family:var(--mono);font-size:.67rem;letter-spacing:.03em;}
+  .foot-links{display:flex;gap:1.2rem;flex-wrap:wrap;}
+  .foot a{font-weight:600;color:var(--ink);text-decoration:none;border-bottom:1px solid var(--line-strong);padding-bottom:1px;}
+  .foot a:hover{color:var(--accent);border-color:var(--accent);}
+
+  @media (max-width:960px){
+    .page{width:min(94vw,1100px);}
+    .method-grid{grid-template-columns:1.3fr .9fr;gap:1.4rem;}
+    .assets{grid-template-columns:1.1fr 1fr 1fr;}
+  }
+  @media (max-width:880px){
+    .meta{grid-template-columns:1fr;}
+    .chips{justify-content:flex-start;}
+    .method-grid{grid-template-columns:1fr;}
+    .coverage{grid-template-columns:repeat(4,1fr);}
+    .results-split{grid-template-columns:1fr;gap:1.4rem;}
+    .card--half{grid-column:span 12;}
+  }
+  @media (max-width:720px){
+    .page{padding-top:3.5rem;}
+    .digest-nav{padding:.5rem .55rem;}
+    .hero{padding-top:1rem;}
+    h1.finding{font-size:clamp(1.95rem,8.6vw,2.85rem);line-height:1.05;letter-spacing:-.03em;}
+    .assets{grid-template-columns:1fr;}
+    .body{grid-template-columns:1fr;}
+    .card--wide,.card--half{grid-column:auto;}
+    .q-grid{grid-template-columns:1fr;}
+    .coverage{grid-template-columns:1fr 1fr;}
+    .bar-row,.bar-axis{grid-template-columns:1fr 52px;row-gap:.3rem;}
+    .bar-label{grid-column:1/-1;}
+    .bar-track{grid-column:1/2;}
+    .bar-value{grid-column:2/3;}
+    .bar-axis{display:none;}
+    .case-pair{grid-template-columns:1fr;}
+    .section-head{flex-wrap:wrap;gap:.3rem .6rem;}
+    .sec-note{margin-left:0;text-align:left;flex-basis:100%;}
+    .tbl{font-size:.75rem;}
+    .chart-head{align-items:flex-start;}
+  }
+  @media (prefers-reduced-motion:reduce){
+    *{transition:none !important;animation:none !important;}
+  }
+</style>
+</head>
+<body>
+<div class="progress" id="progress" aria-hidden="true"></div>
+<nav class="digest-nav" aria-label="Digest navigation">
+  <a href="./index.html">↩ This week's digest</a>
+</nav>
+
+<div class="page">
+  <main>
+    <!-- HERO -->
+    <header class="hero">
+      <div class="eyebrow">
+        <span class="eyebrow-main"><i aria-hidden="true"></i>Reproducibility · GPU inference</span>
+        <span class="eyebrow-id">arXiv 2611.30545</span>
+      </div>
+
+      <h1 class="finding">
+        <span class="line">Same prompt. Same seed. Same GPU.</span>
+        <span class="line">Change the batch — the image changes. <span class="hit">It is not noise.</span></span>
+      </h1>
+
+      <div class="meta">
+        <div>
+          <p class="paper-title">
+            <a href="https://arxiv.org/abs/2611.30545">Reproducible by Seed? Not on GPUs: Batch-Dependent Non-Determinism in Text-to-Image Models ↗</a>
+          </p>
+          <p class="byline">
+            Javier Conde · Xiuyuan Qi · Shanshan Liu · Pedro Reviriego
+            <span class="sep">/</span>UPM · UESTC
+            <span class="sep">/</span><span class="date">2026-11-23</span>
+            <span class="sep">/</span>arXiv 2611.30545
+          </p>
+        </div>
+        <div class="chips" aria-label="Topics">
+          <span class="chip">Batch invariance</span>
+          <span class="chip">Seed reproducibility</span>
+          <span class="chip">fp8 / int8</span>
+          <span class="chip">Diffusion + AR</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- ASSETS -->
+    <section class="assets" aria-label="Key assets">
+      <article class="asset asset--metric">
+        <div class="card-label">Key metric <span class="label-sub">SDXL · bf16 · 100 prompts</span></div>
+        <div class="metric-figure">
+          <span class="zero">0</span>
+          <span class="of">of <b>2,504</b></span>
+        </div>
+        <p class="metric-context">batched SDXL images matched their batch-1 reference at stage 100. Mean SSIM <strong>0.876</strong> (min 0.464) — while <strong>200/200</strong> solo replays were bit-exact.</p>
+        <div class="asset-foot">Same prompt, same seed, same hardware. Only the batch composition changed.</div>
+      </article>
+
+      <article class="asset">
+        <div class="card-label">Why it matters</div>
+        <p class="why-text">Prompt + seed is the reproducibility contract benchmarks, A/B tests and safety audits rely on. GPUs do not honor it.</p>
+        <div class="asset-foot">Distilled from Relevance: a reporting requirement, not a footnote.</div>
+      </article>
+
+      <article class="asset asset--edge">
+        <div class="card-label">Critical edge</div>
+        <p class="edge-text">Prompts were chosen to sit at the resolution limit — adversarial by design. The effect sizes are upper bounds, not typical-user estimates.</p>
+        <div class="asset-foot">Critical Assessment: no natural-photograph prompt set was run.</div>
+      </article>
+    </section>
+
+    <!-- BODY -->
+    <div class="body">
+      <!-- METHODOLOGY -->
+      <section class="card card--wide" aria-labelledby="method-title">
+        <div class="section-head">
+          <span class="sec-index">01</span>
+          <h2 id="method-title">Methodology</h2>
+          <span class="sec-note">replay-controlled · 6 models · 4 formats · 3 GPUs</span>
+        </div>
+
+        <div class="method-grid">
+          <div class="method-body">
+            <p>Six text-to-image models run in four numerical formats on three NVIDIA GPUs: <strong>SDXL, Qwen-Image-2.1, FLUX 3 Klein, HiDream-O1</strong> (diffusion) and <strong>Emu3.5 34B, Janus-Pro-7B</strong> (autoregressive), across fp16, bf16, int8 and fp8. Every configuration is a replay experiment. A solo image (A0) anchors a batch of eight with rotating membership and shuffled slots (B); a solo repeat (A1) and a verbatim replay (C/R) test the harness itself. Because A1 and C are bit-exact, any A0-versus-B gap is execution, not sampling.</p>
+            <p>Prompts are deliberately hostile to numerics — checkerboards, gratings, 75° stripes, digits and seven-segment counters near the resolution limit — and nested sets of 10, 25 and 100 prompts let later runs extend earlier ones rather than replace them. Bit-identity, MAE, SSIM and LPIPS score every pair.</p>
+          </div>
+
+          <aside class="coverage" aria-label="Study coverage">
+            <div class="cov"><span class="cov-n">6</span><span class="cov-l">T2I models, two families</span></div>
+            <div class="cov"><span class="cov-n">4</span><span class="cov-l">numerical formats</span></div>
+            <div class="cov"><span class="cov-n">3</span><span class="cov-l">GPU generations</span></div>
+            <div class="cov"><span class="cov-n">10→100</span><span class="cov-l">prompts per set</span></div>
+            <div class="coverage-note"><strong>Cost of proof:</strong> Emu3.5 bf16 at stage 100 took 2.96 h and a 92.98 GB sampled peak; SDXL fp16 took 5.03 h on the A6000.</div>
+          </aside>
+        </div>
+
+        <div class="ledger">
+          <div class="ledger-title">The replay ledger <span>identical inputs, two execution paths</span></div>
+          <div class="table-wrap">
+            <table class="tbl">
+              <caption>SDXL stage-100 counts unless noted. Bit-exactness is what makes the batch delta causal.</caption>
+              <thead>
+                <tr><th scope="col">Arm</th><th scope="col">Design</th><th scope="col">Bit-exactness observed</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="arm">A0</td>
+                  <td>Solo reference — one image per prompt.</td>
+                  <td>Baseline for every comparison.</td>
+                </tr>
+                <tr>
+                  <td class="arm">A1</td>
+                  <td>Solo repeat, same prompt and seed.</td>
+                  <td><span class="ok">200 / 200</span> pairs bit-exact.</td>
+                </tr>
+                <tr>
+                  <td class="arm">B</td>
+                  <td>Batch of 8, rotating membership, shuffled slots.</td>
+                  <td><span class="zeroed">0 / 2,504</span> images match their solo reference.</td>
+                </tr>
+                <tr>
+                  <td class="arm">C / R</td>
+                  <td>Verbatim replay of the batch or of round 0.</td>
+                  <td><span class="ok">16 / 16</span> batch replays exact; <span class="ok">400 / 400</span> Emu3.5 decode pairs exact.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- RESULTS -->
+      <section class="card card--wide" aria-labelledby="results-title">
+        <div class="section-head">
+          <span class="sec-index">02</span>
+          <h2 id="results-title">Results</h2>
+          <span class="sec-note">mean SSIM against each model's own batch-1 image</span>
+        </div>
+
+        <div class="chart-head">
+          <div class="seg" role="group" aria-label="Filter results by model family">
+            <button type="button" data-filter="all" aria-pressed="true">All 9</button>
+            <button type="button" data-filter="diff" aria-pressed="false">Diffusion 6</button>
+            <button type="button" data-filter="ar" aria-pressed="false">Autoregressive 3</button>
+          </div>
+          <span class="seg-note" id="segNote">9 configurations shown</span>
+        </div>
+
+        <div class="chart" id="chart">
+          <div class="bar-row" data-family="ar">
+            <div class="bar-label"><span class="model">Janus-Pro-7B<span class="tag tag--ar">AR</span></span><span class="setting">bf16 · RTX 6000 Ada · 10 prompts · greedy</span></div>
+            <div class="bar-track"><span class="bar-fill" style="--ssim:.229"></span></div>
+            <div class="bar-value">0.229</div>
+          </div>
+          <div class="bar-row" data-family="ar">
+            <div class="bar-label"><span class="model">Emu3.5 34B<span class="tag tag--ar">AR</span></span><span class="setting">int8 · 10 prompts</span></div>
+            <div class="bar-track"><span class="bar-fill" style="--ssim:.551"></span></div>
+            <div class="bar-value">0.551</div>
+          </div>
+          <div class="bar-row" data-family="ar">
+            <div class="bar-label"><span class="model">Emu3.5 34B<span class="tag tag--ar">AR</span></span><span class="setting">bf16 · 10 prompts</span></div>
+            <div class="bar-track"><span class="bar-fill" style="--ssim:.580"></span></div>
+            <div class="bar-value">0.580</div>
+          </div>
+          <div class="bar-row" data-family="diff">
+            <div class="bar-label"><span class="model">Qwen-Image-2.1<span class="tag tag--d">D</span></span><span class="setting">fp8 · 10 prompts</span></div>
+            <div class="bar-track"><span class="bar-fill" style="--ssim:.811"></span></div>
+            <div class="bar-value">0.811</div>
+          </div>
+          <div class="bar-row" data-family="diff">
+            <div class="bar-label"><span class="model">SDXL<span class="tag tag--d">D</span></span><span class="setting">bf16 · 100 prompts</span></div>
+            <div class="bar-track"><span class="bar-fill" style="--ssim:.876"></span></div>
+            <div class="bar-value">0.876</div>
+          </div>
+          <div class="bar-row" data-family="diff">
+            <div class="bar-label"><span class="model">FLUX 3 Klein<span class="tag tag--d">D</span></span><span class="setting">fp8 · 100 prompts</span></div>
+            <div class="bar-track"><span class="bar-fill" style="--ssim:.893"></span></div>
+            <div class="bar-value">0.893</div>
+          </div>
+          <div class="bar-row" data-family="diff">
+            <div class="bar-label"><span class="model">Qwen-Image-2.1<span class="tag tag--d">D</span></span><span class="setting">bf16 · 10 prompts</span></div>
+            <div class="bar-track"><span class="bar-fill" style="--ssim:.894"></span></div>
+            <div class="bar-value">0.894</div>
+          </div>
+          <div class="bar-row" data-family="diff">
+            <div class="bar-label"><span class="model">FLUX 3 Klein<span class="tag tag--d">D</span></span><span class="setting">bf16 · 100 prompts</span></div>
+            <div class="bar-track"><span class="bar-fill" style="--ssim:.999"></span></div>
+            <div class="bar-value">0.999</div>
+          </div>
+          <div class="bar-row" data-family="diff">
+            <div class="bar-label"><span class="model">HiDream-O1<span class="tag tag--d">D</span></span><span class="setting">bf16 / int8 · 100 prompts · negative control</span></div>
+            <div class="bar-track"><span class="bar-fill" style="--ssim:1"></span></div>
+            <div class="bar-value">1.000</div>
+          </div>
+          <div class="bar-axis" aria-hidden="true">
+            <div></div>
+            <div class="axis"><span>0</span><span>0.5</span><span>1.0</span></div>
+            <div></div>
+          </div>
+        </div>
+
+        <p class="chart-note"><strong>Read this honestly:</strong> stages and prompt counts differ per row and are labelled; this is not one controlled cross-model comparison. Higher is closer to batch-1; 1.000 is bit-identical. Low SSIM means <em>different</em> — the authors only claim <em>worse</em> where digits or counters turn semantically wrong. At 100 prompts, Emu3.5 moves to 0.598 (bf16) and Janus-Pro's worst stage-100 LPIPS is 0.368.</p>
+
+        <div class="results-split">
+          <div>
+            <h3 class="subhead">What moves the image — ranked</h3>
+            <ol class="rank">
+              <li>
+                <span class="rank-n">1</span>
+                <div><strong>Batch presence + model family<span class="scale">largest</span></strong><p>Autoregressive models compound one early token flip; diffusion updates latents in parallel.</p></div>
+              </li>
+              <li>
+                <span class="rank-n">2</span>
+                <div><strong>8-bit precision</strong><p>fp8 is worst on every model measured; int8 weight-only is benign on HiDream-O1 and FLUX 3 Klein.</p></div>
+              </li>
+              <li>
+                <span class="rank-n">3</span>
+                <div><strong>GPU</strong><p>Cross-GPU drift is the same order as batching: Janus LPIPS 0.355–0.383 versus 0.347–0.381 within one GPU.</p></div>
+              </li>
+              <li>
+                <span class="rank-n">4</span>
+                <div><strong>Batch size beyond 8<span class="scale">small</span></strong><p>Qwen-Image fp8 only drifts from 0.863 to 0.827 in pooled SSIM between B8 and B32.</p></div>
+              </li>
+              <li>
+                <span class="rank-n">5</span>
+                <div><strong>Exact replay<span class="scale">none</span></strong><p>Identical execution is bit-exact — so none of the above is random noise.</p></div>
+              </li>
+            </ol>
+          </div>
+
+          <aside class="case" aria-label="Worst-case evidence">
+            <div class="case-label"><span>Worst case · evidence</span><span>Qwen-Image-2.1</span></div>
+            <h3>The stripes are not blurred. They are a different pattern.</h3>
+            <div class="case-sub">75° red-cream stripes · 768 px · identical prompt</div>
+            <div class="case-pair">
+              <div class="case-cell">
+                <span class="k">batch-8 · bf16</span>
+                <span class="n bad">0.228</span>
+                <p>Stripes become a chevron crosshatch. LPIPS 0.388.</p>
+              </div>
+              <div class="case-cell">
+                <span class="k">same prompt · fp16</span>
+                <span class="n">0.997</span>
+                <p>Stripes stay clean. The failure is format-dependent.</p>
+              </div>
+            </div>
+            <div class="case-foot"><strong>Also:</strong> a scoreboard prompt under bf16 renders corrupted digits at SSIM 0.499 — visibly wrong, not merely different.</div>
+          </aside>
+        </div>
+
+        <div class="rootcause">
+          <h3 class="subhead">Where it first breaks</h3>
+          <div class="table-wrap">
+            <table class="tbl">
+              <thead>
+                <tr><th scope="col">Model</th><th scope="col">First divergence</th><th scope="col">What the probe shows</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Janus-Pro-7B</td>
+                  <td>Layer-11 RMSNorm</td>
+                  <td>At position 57, 11 of 8,192 elements differ (max |Δ| 9.77×10⁻⁴). Fixed two-row replay and an fp64 control are exact.</td>
+                </tr>
+                <tr>
+                  <td>SDXL</td>
+                  <td>Downsampler convolution</td>
+                  <td>First divergent operator; no batched image is bit-equal to batch-1 (0 / 2,504).</td>
+                </tr>
+                <tr>
+                  <td>Qwen-Image fp8</td>
+                  <td>Activation-quantization scale</td>
+                  <td>One shared scale couples every request in the batch — batching changes the arithmetic itself.</td>
+                </tr>
+                <tr>
+                  <td>Emu3.5 int8</td>
+                  <td>Unresolved anomaly</td>
+                  <td>int8 is more batch-sensitive than bf16 despite sharing its compute path, contradicting the paper's own account.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- STRENGTHS -->
+      <section class="card card--half" aria-labelledby="strengths-title">
+        <div class="section-head">
+          <span class="sec-index">03a</span>
+          <h2 id="strengths-title">Strengths</h2>
+        </div>
+        <ul class="panel-list strengths">
+          <li>The replay control is load-bearing and executed at scale: <strong>200/200</strong> solo repeats, <strong>16/16</strong> batch replays and <strong>400/400</strong> decode pairs are bit-exact.</li>
+          <li>HiDream-O1's exactness in bf16/int8 is a <strong>built-in negative control</strong> — proof the harness can detect identity when it exists.</li>
+          <li>Nested prompt sets (10 → 25 → 100) make earlier results valid subsets of later ones, not separate experiments.</li>
+          <li>Root-cause work goes below the metric: first divergent operator per model, an isolated RMSNorm probe and an fp64 control.</li>
+          <li>The authors retract their own weakest case: neither Emu3.5 image renders 88:88, so it is a change, not degradation.</li>
+        </ul>
+      </section>
+
+      <!-- LIMITATIONS -->
+      <section class="card card--half" aria-labelledby="limits-title">
+        <div class="section-head">
+          <span class="sec-index">03b</span>
+          <h2 id="limits-title">Limitations</h2>
+        </div>
+        <ul class="panel-list limits">
+          <li>All prompts are adversarial — no portraits, product shots or landscapes — so <strong>effect sizes are upper bounds</strong>.</li>
+          <li>The headline autoregressive numbers use <strong>10 prompts</strong>; the 100-prompt AR runs are less dramatic.</li>
+          <li>Five software stacks and resolutions from 384 to 1024 px <strong>confound every cross-model comparison</strong>.</li>
+          <li>No fix is evaluated: no batch-invariant kernel, no throughput cost for the batch-1 workaround.</li>
+          <li>Confidence intervals appear in exactly one comparison; most cells have none, and the effect uses a single seed per prompt set.</li>
+        </ul>
+      </section>
+
+      <!-- QUESTIONS -->
+      <section class="card card--wide" aria-labelledby="questions-title">
+        <div class="section-head">
+          <span class="sec-index">04</span>
+          <h2 id="questions-title">Questions for Further Exploration</h2>
+        </div>
+        <ol class="q-grid">
+          <li><span class="q-num">Q1</span>What is the median SSIM drop on natural prompts — 0.99 or 0.87?</li>
+          <li><span class="q-num">Q2</span>Would a batch-invariant kernel restore bit-exactness for diffusion, and at what throughput cost?</li>
+          <li><span class="q-num">Q3</span>Why is Emu3.5's int8 more batch-sensitive than bf16 on an unchanged compute path?</li>
+          <li><span class="q-num">Q4</span>Is Janus-Pro's 0.229 driven by a handful of near-tied token logits that a tie-break policy could fix?</li>
+          <li><span class="q-num">Q5</span>Would batch composition flip a safety classifier's verdict? The decision-level false-negative rate is the number compliance needs.</li>
+        </ol>
+      </section>
+    </div>
+  </main>
+
+  <footer class="foot">
+    <span class="stamp">arXiv 2611.30545 · 2026-11-23 · dashboard from the bilingual summary</span>
+    <span class="foot-links">
+      <a href="./2611.30545.md">↗ Markdown source</a>
+      <a href="https://arxiv.org/abs/2611.30545">↗ arXiv abstract</a>
+    </span>
+  </footer>
+</div>
+
+<script>
+  (function(){
+    var progress = document.getElementById('progress');
+    function updateProgress(){
+      var doc = document.documentElement;
+      var max = doc.scrollHeight - doc.clientHeight;
+      var pct = max > 0 ? (doc.scrollTop / max) * 100 : 0;
+      progress.style.width = pct + '%';
+    }
+    window.addEventListener('scroll', updateProgress, {passive:true});
+    window.addEventListener('resize', updateProgress);
+    updateProgress();
+
+    var buttons = Array.prototype.slice.call(document.querySelectorAll('.seg button'));
+    var rows = Array.prototype.slice.call(document.querySelectorAll('.bar-row[data-family]'));
+    var note = document.getElementById('segNote');
+    buttons.forEach(function(btn){
+      btn.addEventListener('click', function(){
+        buttons.forEach(function(b){ b.setAttribute('aria-pressed', String(b === btn)); });
+        var filter = btn.getAttribute('data-filter');
+        var shown = 0;
+        rows.forEach(function(row){
+          var show = filter === 'all' || row.getAttribute('data-family') === filter;
+          row.hidden = !show;
+          if(show){ shown++; }
+        });
+        note.textContent = shown + (shown === 1 ? ' configuration shown' : ' configurations shown');
+        updateProgress();
+      });
+    });
+  })();
+</script>
+</body>
+</html>

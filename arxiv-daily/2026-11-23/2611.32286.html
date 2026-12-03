@@ -1,0 +1,1250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Qwen3-Omni's speech labels are Mimi in bf16 — and transformers gets the last frame wrong</title>
+<meta name="description" content="Dashboard for arXiv 2611.32286: behavioral identification of Qwen3-Omni's unreleased Mimi label encoder, and the last-frame padding bug that makes fine-tuned voices end in a burst.">
+<style>
+  :root{
+    --paper:#f5f3ed;
+    --surface:#fbfaf5;
+    --surface-2:#eeeadf;
+    --ink:#15181a;
+    --body:#2c3134;
+    --muted:#5d6468;
+    --line:#d9d4c7;
+    --line-strong:#b5ae9e;
+    --accent:#0b6a49;
+    --accent-deep:#074b34;
+    --accent-soft:#e2efe8;
+    --accent-faint:#9cc6b4;
+    --caution:#ad3823;
+    --caution-soft:#f0d8d0;
+    --caution-deep:#251513;
+    --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC","Helvetica Neue",Arial,sans-serif;
+  }
+
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    margin:0;
+    background:var(--paper);
+    color:var(--body);
+    font-family:var(--sans);
+    font-size:16px;
+    line-height:1.7;
+    -webkit-font-smoothing:antialiased;
+    text-rendering:optimizeLegibility;
+  }
+  a{color:inherit}
+  code{
+    font-family:var(--mono);
+    font-size:.88em;
+    background:var(--accent-soft);
+    color:var(--accent-deep);
+    padding:.06em .3em;
+  }
+  ::selection{background:#cfe2d9;color:#0c251b}
+  .sr-only{
+    position:absolute;width:1px;height:1px;padding:0;margin:-1px;
+    overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;
+  }
+
+  /* fixed top-left return link */
+  .back{
+    position:fixed;
+    top:0;
+    left:0;
+    z-index:50;
+    display:inline-block;
+    padding:.72rem 1.05rem;
+    background:var(--paper);
+    border-right:1px solid var(--line);
+    border-bottom:1px solid var(--line);
+    color:var(--ink);
+    text-decoration:none;
+    font-size:.76rem;
+    letter-spacing:.01em;
+    line-height:1.3;
+  }
+  .back:hover,.back:focus-visible{color:var(--accent);border-color:var(--accent-faint);outline:none}
+
+  .wrap{
+    width:min(95vw,1100px);
+    margin-inline:auto;
+  }
+
+  /* ---------- HERO ---------- */
+  .hero{
+    padding:5.1rem 0 2.15rem;
+    border-bottom:1px solid var(--ink);
+  }
+  .kicker{
+    display:flex;
+    flex-wrap:wrap;
+    align-items:baseline;
+    gap:.3rem .55rem;
+    margin:0;
+    font-family:var(--mono);
+    font-size:.66rem;
+    letter-spacing:.11em;
+    text-transform:uppercase;
+    color:var(--accent);
+  }
+  .kicker .sep{color:var(--line-strong)}
+  .kicker .date{
+    margin-left:auto;
+    color:var(--muted);
+    letter-spacing:.06em;
+  }
+
+  h1.finding{
+    margin:.9rem 0 0;
+    max-width:20ch;
+    font-size:clamp(2.35rem,6.3vw,4.9rem);
+    line-height:1.02;
+    letter-spacing:-.042em;
+    font-weight:800;
+    color:var(--ink);
+    text-wrap:balance;
+    overflow-wrap:break-word;
+  }
+  h1.finding em{
+    font-style:normal;
+    color:var(--accent);
+    text-decoration:underline;
+    text-decoration-thickness:.07em;
+    text-underline-offset:.11em;
+    text-decoration-color:var(--accent-faint);
+    text-decoration-skip-ink:auto;
+  }
+
+  .paperline{
+    display:grid;
+    gap:.55rem;
+    margin-top:1.75rem;
+    padding-top:1rem;
+    border-top:1px solid var(--line);
+  }
+  .paper-title{
+    width:fit-content;
+    max-width:85ch;
+    font-size:.96rem;
+    line-height:1.48;
+    font-weight:650;
+    letter-spacing:-.004em;
+    color:var(--ink);
+    text-decoration:none;
+    border-bottom:1px solid var(--line-strong);
+    padding-bottom:.05rem;
+  }
+  .paper-title:hover,.paper-title:focus-visible{color:var(--accent);border-color:var(--accent);outline:none}
+  .paper-title .ext{color:var(--muted);font-weight:400;margin-left:.22rem}
+
+  .byline{
+    display:flex;
+    flex-wrap:wrap;
+    align-items:baseline;
+    gap:.2rem .58rem;
+    margin:0;
+    font-size:.8rem;
+    line-height:1.55;
+    color:var(--muted);
+  }
+  .byline .author{color:var(--ink);font-weight:650}
+  .byline .dot{color:var(--line-strong);font-size:.66rem}
+
+  .chips{
+    display:flex;
+    flex-wrap:wrap;
+    gap:.35rem;
+    margin:.1rem 0 0;
+    padding:0;
+    list-style:none;
+  }
+  .chips li{
+    padding:.17rem .48rem;
+    border:1px solid var(--line);
+    color:var(--muted);
+    font-size:.63rem;
+    letter-spacing:.06em;
+    text-transform:uppercase;
+    white-space:nowrap;
+  }
+
+  .zh-note{
+    margin:.85rem 0 0;
+    padding-left:.7rem;
+    max-width:78ch;
+    border-left:2px solid var(--accent-faint);
+    color:var(--muted);
+    font-size:.8rem;
+    line-height:1.8;
+  }
+
+  .verdict{
+    display:grid;
+    grid-template-columns:repeat(3,1fr);
+    gap:1rem;
+    margin:1.15rem 0 0;
+    padding:.9rem 0 0;
+    border-top:1px solid var(--line);
+  }
+  .verdict div{min-width:0}
+  .verdict dt{
+    margin:0 0 .15rem;
+    font-family:var(--mono);
+    font-size:.56rem;
+    letter-spacing:.12em;
+    text-transform:uppercase;
+    color:var(--muted);
+  }
+  .verdict dd{
+    margin:0;
+    font-size:.79rem;
+    line-height:1.42;
+    font-weight:600;
+    color:var(--ink);
+  }
+
+  /* ---------- ASSET ROW ---------- */
+  .assets{
+    display:grid;
+    grid-template-columns:1fr 1fr 1.05fr;
+    gap:1rem;
+    margin:1.85rem 0 2.4rem;
+    align-items:stretch;
+  }
+  .card{
+    display:flex;
+    flex-direction:column;
+    min-width:0;
+    padding:1.25rem 1.3rem 1.3rem;
+    background:var(--surface);
+    border:1px solid var(--line);
+  }
+  .asset{border-top:3px solid var(--accent)}
+  .label{
+    display:flex;
+    justify-content:space-between;
+    align-items:baseline;
+    gap:.7rem;
+    margin:0 0 .75rem;
+    font-size:.62rem;
+    font-weight:700;
+    letter-spacing:.13em;
+    text-transform:uppercase;
+    color:var(--muted);
+  }
+  .label .idx{
+    font-family:var(--mono);
+    font-size:.56rem;
+    font-weight:500;
+    letter-spacing:.04em;
+    text-transform:none;
+    color:var(--accent);
+    white-space:nowrap;
+  }
+
+  .metric{
+    display:flex;
+    align-items:flex-start;
+    margin:.2rem 0 .6rem;
+    font-size:clamp(2.3rem,6vw,4.45rem);
+    line-height:.82;
+    letter-spacing:-.06em;
+    font-weight:800;
+    color:var(--accent);
+    font-variant-numeric:tabular-nums;
+  }
+  .metric .pct{
+    font-size:.32em;
+    line-height:1;
+    letter-spacing:0;
+    margin-top:.12em;
+    margin-left:.04em;
+  }
+  .metric-note{
+    margin:0;
+    font-size:.88rem;
+    line-height:1.58;
+    color:var(--body);
+  }
+  .metric-note strong{color:var(--ink);font-weight:700}
+  .asset-foot{
+    margin:auto 0 0;
+    padding-top:.8rem;
+    border-top:1px solid var(--line);
+    font-size:.7rem;
+    line-height:1.5;
+    color:var(--muted);
+  }
+
+  .why-text{
+    margin:.1rem 0 0;
+    font-size:1.08rem;
+    line-height:1.46;
+    font-weight:550;
+    letter-spacing:-.008em;
+    color:var(--ink);
+    text-wrap:pretty;
+  }
+
+  .asset.edge{
+    background:var(--caution-deep);
+    border-color:#3a211b;
+    border-top-color:var(--caution);
+    color:#f6e9e2;
+  }
+  .asset.edge .label{color:#e7b6a7}
+  .asset.edge .label .idx{color:#d29a88}
+  .edge-text{
+    margin:.1rem 0 0;
+    font-size:1.03rem;
+    line-height:1.52;
+    font-weight:550;
+    letter-spacing:-.004em;
+    color:#f8ece6;
+    text-wrap:pretty;
+  }
+  .edge-text strong{color:#ffd8c8;font-weight:750}
+  .asset.edge .asset-foot{
+    color:#caa99d;
+    border-top-color:#3a211b;
+  }
+
+  /* ---------- BODY ---------- */
+  .body{
+    display:grid;
+    gap:1.15rem;
+    padding-bottom:2.2rem;
+  }
+  .panel{
+    min-width:0;
+    padding:1.55rem 1.6rem 1.65rem;
+    background:var(--surface);
+    border:1px solid var(--line);
+  }
+  .panel-head{
+    display:flex;
+    flex-wrap:wrap;
+    align-items:baseline;
+    gap:.3rem .75rem;
+    margin-bottom:1.2rem;
+    padding-bottom:.8rem;
+    border-bottom:1px solid var(--line);
+  }
+  .panel-head .num{
+    font-family:var(--mono);
+    font-size:.62rem;
+    letter-spacing:.08em;
+    color:var(--accent);
+    white-space:nowrap;
+  }
+  .panel-head h2{
+    margin:0;
+    font-size:1.02rem;
+    line-height:1.3;
+    letter-spacing:-.01em;
+    font-weight:750;
+    color:var(--ink);
+  }
+  .panel-head .aside{
+    margin-left:auto;
+    max-width:48ch;
+    text-align:right;
+    font-size:.7rem;
+    line-height:1.45;
+    color:var(--muted);
+  }
+
+  /* methodology */
+  .method-grid{
+    display:grid;
+    grid-template-columns:1.02fr .98fr;
+    gap:2.1rem;
+    align-items:start;
+  }
+  .method-copy p{
+    margin:0;
+    font-size:.89rem;
+    line-height:1.72;
+    color:var(--body);
+  }
+  .method-facts{
+    display:grid;
+    grid-template-columns:repeat(5,1fr);
+    gap:.6rem;
+    margin-top:1.15rem;
+    padding-top:.85rem;
+    border-top:1px solid var(--line);
+  }
+  .method-facts div{min-width:0}
+  .method-facts b{
+    display:block;
+    font-family:var(--mono);
+    font-size:.86rem;
+    line-height:1.2;
+    color:var(--accent);
+    font-variant-numeric:tabular-nums;
+  }
+  .method-facts span{
+    display:block;
+    margin-top:.15rem;
+    font-size:.61rem;
+    line-height:1.35;
+    color:var(--muted);
+    text-transform:uppercase;
+    letter-spacing:.04em;
+  }
+
+  .probe-list{
+    margin:0;
+    padding:0;
+    list-style:none;
+    border-top:1px solid var(--line);
+  }
+  .probe{
+    display:grid;
+    grid-template-columns:1.7rem minmax(0,1fr) 7.4rem;
+    gap:.7rem;
+    align-items:center;
+    padding:.78rem 0;
+    border-bottom:1px solid var(--line);
+  }
+  .probe:last-child{border-bottom:0;padding-bottom:0}
+  .probe-num{
+    font-family:var(--mono);
+    font-size:.6rem;
+    letter-spacing:.05em;
+    color:var(--accent);
+    align-self:start;
+    padding-top:.15rem;
+  }
+  .probe h3{
+    margin:0 0 .12rem;
+    font-size:.79rem;
+    line-height:1.35;
+    font-weight:700;
+    color:var(--ink);
+  }
+  .probe p{
+    margin:0;
+    font-size:.71rem;
+    line-height:1.5;
+    color:var(--muted);
+  }
+  .verdict-tag{
+    justify-self:end;
+    align-self:center;
+    padding:.22rem .35rem;
+    border:1px solid var(--accent-faint);
+    background:var(--accent-soft);
+    color:var(--accent-deep);
+    font-family:var(--mono);
+    font-size:.56rem;
+    line-height:1.3;
+    letter-spacing:.015em;
+    text-align:center;
+    max-width:7.4rem;
+  }
+  .verdict-tag.bad{
+    border-color:#d9aa9c;
+    background:#f6e5de;
+    color:#8a2a18;
+  }
+
+  /* mechanism */
+  .panel.mechanism{
+    background:var(--accent-soft);
+    border-color:var(--accent-faint);
+  }
+  .panel.mechanism .panel-head{border-bottom-color:var(--accent-faint)}
+  .mech-steps{
+    display:grid;
+    grid-template-columns:repeat(3,1fr);
+    gap:1.4rem;
+  }
+  .step{
+    padding-top:.65rem;
+    border-top:2px solid var(--accent);
+  }
+  .step .ord{
+    display:block;
+    margin-bottom:.35rem;
+    font-family:var(--mono);
+    font-size:.58rem;
+    letter-spacing:.12em;
+    text-transform:uppercase;
+    color:var(--accent);
+  }
+  .step h3{
+    margin:0 0 .35rem;
+    font-size:.86rem;
+    line-height:1.35;
+    font-weight:750;
+    color:var(--ink);
+  }
+  .step p{
+    margin:0;
+    font-size:.76rem;
+    line-height:1.6;
+    color:#254036;
+  }
+  .panel.mechanism code{
+    background:#f8fcf9;
+    border:1px solid var(--accent-faint);
+    padding:.02em .3em;
+  }
+  .mech-fix{
+    margin:1.15rem 0 0;
+    padding-top:.75rem;
+    border-top:1px solid var(--accent-faint);
+    font-size:.76rem;
+    line-height:1.55;
+    color:var(--accent-deep);
+  }
+  .mech-fix b{font-weight:750}
+
+  /* results */
+  .results-grid{
+    display:grid;
+    grid-template-columns:1.04fr .96fr;
+    gap:2.1rem;
+    align-items:start;
+  }
+  .table-block{min-width:0}
+  .table-head{
+    display:flex;
+    flex-wrap:wrap;
+    align-items:baseline;
+    gap:.25rem .5rem;
+    margin-bottom:.55rem;
+  }
+  .table-head h3{
+    margin:0;
+    font-size:.78rem;
+    line-height:1.35;
+    font-weight:700;
+    color:var(--ink);
+  }
+  .table-head span{
+    margin-left:auto;
+    font-family:var(--mono);
+    font-size:.55rem;
+    letter-spacing:.05em;
+    text-transform:uppercase;
+    color:var(--muted);
+    white-space:nowrap;
+  }
+  .data-table{
+    width:100%;
+    border-collapse:collapse;
+    font-size:.74rem;
+    line-height:1.35;
+    font-variant-numeric:tabular-nums;
+  }
+  .data-table th{
+    padding:0 0 .42rem;
+    border-bottom:1px solid var(--line-strong);
+    font-family:var(--mono);
+    font-size:.55rem;
+    font-weight:600;
+    letter-spacing:.08em;
+    text-transform:uppercase;
+    color:var(--muted);
+    text-align:left;
+    white-space:nowrap;
+  }
+  .data-table td{
+    padding:.43rem 0;
+    border-bottom:1px solid var(--line);
+    vertical-align:middle;
+  }
+  .data-table tr:last-child td{border-bottom:0}
+  .data-table .num{text-align:right;font-family:var(--mono);font-size:.7rem}
+  .data-table .bar-col{width:35%}
+  .data-table .bar-cell{width:35%;min-width:82px;padding-left:.6rem}
+  .bar-track{
+    display:block;
+    position:relative;
+    width:100%;
+    height:6px;
+    background:var(--surface-2);
+    overflow:hidden;
+  }
+  .bar-fill{
+    display:block;
+    height:100%;
+    background:var(--accent);
+  }
+  .bar-fill.zero{width:2px;background:var(--caution)}
+  .hot{color:var(--caution);font-weight:700}
+  .cool{color:var(--accent);font-weight:700}
+  .table-note{
+    margin:.65rem 0 0;
+    font-size:.64rem;
+    line-height:1.5;
+    color:var(--muted);
+  }
+  .table-note b{color:var(--body);font-weight:650}
+
+  .viz-grid{
+    display:grid;
+    grid-template-columns:1fr 1fr;
+    gap:2rem;
+    margin-top:1.35rem;
+    padding-top:1.3rem;
+    border-top:1px solid var(--line);
+  }
+  .viz{min-width:0}
+  .viz-head{
+    display:flex;
+    flex-wrap:wrap;
+    align-items:baseline;
+    gap:.25rem .5rem;
+    margin-bottom:.4rem;
+  }
+  .viz-head h3{
+    margin:0;
+    font-size:.78rem;
+    line-height:1.35;
+    font-weight:700;
+    color:var(--ink);
+  }
+  .viz-head span{
+    margin-left:auto;
+    font-family:var(--mono);
+    font-size:.55rem;
+    letter-spacing:.05em;
+    text-transform:uppercase;
+    color:var(--muted);
+  }
+  .matrix{
+    display:grid;
+    grid-template-columns:repeat(16,1fr);
+    gap:4px;
+    margin:.75rem 0 .65rem;
+  }
+  .matrix i{
+    display:block;
+    aspect-ratio:1;
+    background:var(--accent);
+    opacity:.84;
+  }
+  .matrix i.bad{background:var(--caution);opacity:1}
+  .legend{
+    display:flex;
+    flex-wrap:wrap;
+    gap:.35rem 1rem;
+    font-size:.66rem;
+    line-height:1.4;
+    color:var(--muted);
+  }
+  .legend span{display:inline-flex;align-items:center;gap:.35rem}
+  .legend i{display:inline-block;width:9px;height:9px;background:var(--accent);opacity:.84}
+  .legend i.bad{background:var(--caution);opacity:1}
+  .viz-note{
+    margin:.6rem 0 0;
+    font-size:.68rem;
+    line-height:1.55;
+    color:var(--muted);
+  }
+  .viz-note b{color:var(--body);font-weight:650}
+
+  .energy{
+    display:grid;
+    gap:.5rem;
+    margin-top:.7rem;
+  }
+  .energy-row{
+    display:grid;
+    grid-template-columns:8.4rem minmax(0,1fr) 4.2rem;
+    gap:.55rem;
+    align-items:center;
+  }
+  .e-label{
+    font-size:.68rem;
+    line-height:1.3;
+    color:var(--body);
+  }
+  .e-label b{
+    display:block;
+    font-family:var(--mono);
+    font-size:.53rem;
+    font-weight:500;
+    letter-spacing:.07em;
+    text-transform:uppercase;
+    color:var(--muted);
+  }
+  .e-label .lang{
+    font-family:var(--mono);
+    font-size:.57rem;
+    letter-spacing:.06em;
+    color:var(--muted);
+    text-transform:uppercase;
+  }
+  .e-track{
+    position:relative;
+    height:10px;
+    background:var(--surface-2);
+  }
+  .e-track::after{
+    content:"";
+    position:absolute;
+    top:-3px;
+    bottom:-3px;
+    left:50%;
+    width:1px;
+    background:var(--line-strong);
+    z-index:2;
+  }
+  .e-fill{
+    position:absolute;
+    top:0;
+    bottom:0;
+    left:50%;
+    z-index:1;
+  }
+  .e-fill.pos{background:var(--caution)}
+  .e-fill.neg{right:50%;left:auto;background:var(--accent)}
+  .e-val{
+    text-align:right;
+    font-family:var(--mono);
+    font-size:.64rem;
+    white-space:nowrap;
+  }
+  .e-val.pos{color:var(--caution)}
+  .e-val.neg{color:var(--accent)}
+
+  .crosscheck{
+    margin-top:1.4rem;
+    padding:.85rem 1rem;
+    border-left:3px solid var(--accent);
+    background:var(--accent-soft);
+    font-size:.76rem;
+    line-height:1.65;
+    color:#254036;
+  }
+  .crosscheck b{color:var(--ink);font-weight:750}
+  .crosscheck .num{font-family:var(--mono);font-size:.94em;color:var(--accent-deep);font-weight:650}
+
+  /* strengths / limitations */
+  .duo{
+    display:grid;
+    grid-template-columns:1fr 1fr;
+    gap:1.15rem;
+  }
+  .panel.limits{border-top:3px solid var(--caution)}
+  .panel.strengths{border-top:3px solid var(--accent)}
+  .ticklist{
+    margin:0;
+    padding:0;
+    list-style:none;
+  }
+  .ticklist li{
+    position:relative;
+    padding:.58rem 0 .58rem 1.3rem;
+    border-bottom:1px solid var(--line);
+    font-size:.79rem;
+    line-height:1.58;
+    color:var(--body);
+  }
+  .ticklist li:last-child{border-bottom:0;padding-bottom:0}
+  .ticklist li::before{
+    content:"+";
+    position:absolute;
+    left:0;
+    top:.55rem;
+    font-family:var(--mono);
+    font-size:.8rem;
+    font-weight:700;
+    color:var(--accent);
+  }
+  .ticklist.neg li::before{content:"−";color:var(--caution)}
+  .ticklist b{color:var(--ink);font-weight:700}
+
+  /* questions */
+  .questions{
+    display:grid;
+    grid-template-columns:1fr 1fr;
+    gap:0 2rem;
+    margin:0;
+    padding:0;
+    list-style:none;
+    counter-reset:q;
+  }
+  .questions li{
+    position:relative;
+    counter-increment:q;
+    padding:.68rem 0 .68rem 1.85rem;
+    border-top:1px solid var(--line);
+    font-size:.75rem;
+    line-height:1.58;
+    color:var(--body);
+  }
+  .questions li::before{
+    content:"Q" counter(q);
+    position:absolute;
+    left:0;
+    top:.78rem;
+    font-family:var(--mono);
+    font-size:.56rem;
+    letter-spacing:.03em;
+    color:var(--accent);
+  }
+
+  /* footer */
+  .foot{
+    display:flex;
+    flex-wrap:wrap;
+    justify-content:space-between;
+    align-items:baseline;
+    gap:.6rem 1.5rem;
+    padding:1.15rem 0 2.1rem;
+    border-top:1px solid var(--ink);
+  }
+  .foot-links{
+    display:flex;
+    flex-wrap:wrap;
+    gap:.5rem 1.4rem;
+  }
+  .foot a{
+    font-size:.76rem;
+    line-height:1.4;
+    color:var(--ink);
+    text-decoration:none;
+    border-bottom:1px solid var(--line-strong);
+    padding-bottom:.04rem;
+  }
+  .foot a:hover,.foot a:focus-visible{color:var(--accent);border-color:var(--accent);outline:none}
+  .build-note{
+    margin:0;
+    font-size:.62rem;
+    line-height:1.5;
+    color:var(--muted);
+  }
+
+  /* ---------- RESPONSIVE ---------- */
+  @media (max-width:960px){
+    .assets{grid-template-columns:1fr 1fr}
+    .asset.edge{grid-column:1 / -1}
+    .method-grid{grid-template-columns:1fr;gap:1.35rem}
+    .results-grid{grid-template-columns:1fr;gap:1.6rem}
+    .mech-steps{grid-template-columns:1fr;gap:.95rem}
+    .duo{grid-template-columns:1fr}
+    .viz-grid{grid-template-columns:1fr;gap:1.4rem}
+  }
+  @media (max-width:720px){
+    body{font-size:15px}
+    .back{padding:.55rem .72rem;font-size:.69rem}
+    .hero{padding-top:4rem}
+    h1.finding{font-size:clamp(2.35rem,10.5vw,3.2rem);max-width:18ch}
+    .kicker .date{margin-left:0;width:100%}
+    .assets{grid-template-columns:1fr;margin-top:1.4rem}
+    .asset.edge{grid-column:auto}
+    .verdict{grid-template-columns:1fr;gap:.55rem}
+    .verdict div{display:flex;flex-wrap:wrap;align-items:baseline;gap:.15rem .6rem}
+    .verdict dt{margin:0}
+    .panel{padding:1.25rem 1.1rem 1.35rem}
+    .panel-head .aside{margin-left:0;width:100%;text-align:left}
+    .method-facts{grid-template-columns:1fr 1fr}
+    .probe{grid-template-columns:1.5rem minmax(0,1fr);gap:.55rem}
+    .verdict-tag{grid-column:2;justify-self:start;margin-top:.15rem}
+    .matrix{grid-template-columns:repeat(8,1fr)}
+    .energy-row{grid-template-columns:6.4rem minmax(0,1fr) 3.8rem}
+    .questions{grid-template-columns:1fr}
+    .foot{flex-direction:column;align-items:flex-start}
+  }
+  @media (prefers-reduced-motion:reduce){
+    *{scroll-behavior:auto !important}
+  }
+</style>
+</head>
+<body>
+
+<a class="back" href="./index.html">↩ This week's digest</a>
+
+<main class="wrap">
+
+  <header class="hero">
+    <p class="kicker">
+      <span>Paper forensics</span>
+      <span class="sep">/</span>
+      <span>audio codecs · numerical reproducibility</span>
+      <span class="date">Case 2611.32286</span>
+    </p>
+
+    <h1 class="finding">Qwen3-Omni's speech labels are <em>Mimi in bf16</em> — and transformers gets the <em>last frame</em> wrong.</h1>
+
+    <div class="paperline">
+      <a class="paper-title" href="https://arxiv.org/abs/2611.32286" target="_blank" rel="noopener">
+        Reproducing the Speech Labels of Qwen3-Omni's Talker: Mimi in bf16, and a Last-Frame Pitfall
+        <span class="ext" aria-hidden="true">↗</span>
+      </a>
+      <p class="byline">
+        <span class="author">Yuxuan Chen</span>
+        <span>CUHK-Shenzhen</span>
+        <span class="dot">●</span>
+        <time datetime="2026-11-23">23 Nov 2026</time>
+        <span class="dot">●</span>
+        <span>cs.SD · single-author preprint</span>
+      </p>
+      <ul class="chips" aria-label="Topics">
+        <li>audio codec</li>
+        <li>numerical reproducibility</li>
+        <li>cross-implementation drift</li>
+        <li>silent failure detection</li>
+        <li>speech language model</li>
+      </ul>
+      <p class="zh-note" lang="zh-Hans">一句话：标签编码器是 bf16 的 Mimi；最后一帧的补边差异，会让微调后的语音以爆音收尾。</p>
+    </div>
+
+    <dl class="verdict">
+      <div>
+        <dt>Encoder</dt>
+        <dd>Mimi via moshi · 16 codebooks</dd>
+      </div>
+      <div>
+        <dt>Precision</dt>
+        <dd>bf16 weights · fp32 reference codes</dd>
+      </div>
+      <div>
+        <dt>Failure mode</dt>
+        <dd>last-frame padding → audible burst</dd>
+      </div>
+    </dl>
+  </header>
+
+  <section class="assets" aria-label="Key assets">
+
+    <article class="card asset">
+      <p class="label"><span>Key metric</span><span class="idx">A / downstream</span></p>
+      <div class="metric"><span>44–55</span><span class="pct" aria-hidden="true">%</span><span class="sr-only"> percent</span></div>
+      <p class="metric-note">of Qwen3-Omni LoRA generations end in a loud last-frame burst when trained on the community-standard <strong>unpadded transformers</strong> Mimi labels — the padded recipe: <strong>0% / 0.3%</strong> (zh / en).</p>
+      <p class="asset-foot">LoRA voice adaptation · 2 voices × 40 sentences · 3 seeds per label set</p>
+    </article>
+
+    <article class="card asset">
+      <p class="label"><span>Why it matters</span><span class="idx">B / drift</span></p>
+      <p class="why-text">Silent drift in miniature: the same Mimi encoder shifts ~12% of codes in bf16, and one padding rule adds a burst to half of outputs.</p>
+      <p class="asset-foot">Relevance · a textbook case of serving-output drift and silent failure</p>
+    </article>
+
+    <article class="card asset edge">
+      <p class="label"><span>Critical edge</span><span class="idx">C / caution</span></p>
+      <p class="edge-text">At a <strong>−30 dB</strong> threshold, even the “fixed” recipe reports <strong>49%</strong> loud endings in English — real recordings already end near −26 dB, and <strong>no listening test</strong> was run.</p>
+      <p class="asset-foot">Critical Assessment · weak points 1–2: threshold fragility, no perceptual evaluation</p>
+    </article>
+
+  </section>
+
+  <div class="body">
+
+    <section class="panel" aria-labelledby="method-title">
+      <div class="panel-head">
+        <span class="num">01 / SETUP</span>
+        <h2 id="method-title">How the missing encoder was identified</h2>
+        <span class="aside">Behavior, not weights: four probes, one reference, and a measured noise floor.</span>
+      </div>
+
+      <div class="method-grid">
+        <div class="method-copy">
+          <p>Qwen3-Omni ships a Thinker, a Talker, an MTP and Code2Wav, but not the encoder that turns training audio into codes. The paper treats that missing component as a suspect. It tests four hypotheses — a different numeric implementation, fixed preprocessing, a fine-tuned encoder, or an unrelated tokenizer with the same shapes — against public <code>kyutai/mimi</code> (the first 16 of 32 codebooks) in fp32. Every Λ is measured relative to those reference codes. Tests use 512 utterances from 64 held-out speakers; calibration models train on 107.6 h of VCTK + AISHELL-3. Downstream, a rank-16 LoRA adapts two voices for 800 steps, three seeds per label set.</p>
+          <div class="method-facts" aria-label="Experiment scale">
+            <div><b>107.6 h</b><span>training audio</span></div>
+            <div><b>512</b><span>test utterances</span></div>
+            <div><b>64</b><span>held-out speakers</span></div>
+            <div><b>13</b><span>calibration LMs</span></div>
+            <div><b>22</b><span>encoder variants</span></div>
+          </div>
+        </div>
+
+        <ol class="probe-list" aria-label="Four probes">
+          <li class="probe">
+            <span class="probe-num">01</span>
+            <div>
+              <h3>White-box regression</h3>
+              <p>Ridge maps from Mimi codebook vectors to every Qwen embedding table; shuffled rows, other layers and a same-shape tokenizer score R² ≤ 0.</p>
+            </div>
+            <span class="verdict-tag">R² 0.77–0.89 · MTP</span>
+          </li>
+          <li class="probe">
+            <span class="probe-num">02</span>
+            <div>
+              <h3>Decoder probe</h3>
+              <p>Swap codewords, decode through Code2Wav, and ask whether quantization margins predict which swaps survive.</p>
+            </div>
+            <span class="verdict-tag bad">Killed by calibration</span>
+          </li>
+          <li class="probe">
+            <span class="probe-num">03</span>
+            <div>
+              <h3>Calibrated likelihood</h3>
+              <p>Thirteen small code LMs, trained under known labels, establish what “preferring one's own labels” looks like.</p>
+            </div>
+            <span class="verdict-tag">40× noise floor</span>
+          </li>
+          <li class="probe">
+            <span class="probe-num">04</span>
+            <div>
+              <h3>Implementation sweep</h3>
+              <p>Twenty-two package × precision × attention × batching variants, scored with the same teacher-forced Λ.</p>
+            </div>
+            <span class="verdict-tag">−1.212 nats</span>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="panel mechanism" aria-labelledby="mech-title">
+      <div class="panel-head">
+        <span class="num">02 / MECHANISM</span>
+        <h2 id="mech-title">Where the last frame goes wrong</h2>
+        <span class="aside">Same encoder, same weights — different padding placement.</span>
+      </div>
+
+      <div class="mech-steps">
+        <div class="step">
+          <span class="ord">Move 01 · kyutai</span>
+          <h3>Pad first, then encode</h3>
+          <p>The waveform is extended to a multiple of 1,920 samples before Mimi sees it, so the tail is ordinary signal.</p>
+        </div>
+        <div class="step">
+          <span class="ord">Move 02 · transformers</span>
+          <h3>Let the convs pad themselves</h3>
+          <p>Each strided convolution pads independently, so the final frame encodes the network's actual response to silence.</p>
+        </div>
+        <div class="step">
+          <span class="ord">Move 03 · consequence</span>
+          <h3>Scale with batch size</h3>
+          <p>The gap is <code>(1 − 1/n)</code> of its n=64 value: predicted −0.84 / −1.26 / −1.47, measured −0.84 / −1.28 / −1.50 for n = 2 / 4 / 8.</p>
+        </div>
+      </div>
+
+      <p class="mech-fix"><b>Fix:</b> pad the tail to a 1,920-sample multiple. 508 of 512 utterances then match kyutai token for token; batched and single encoding agree 100%.</p>
+    </section>
+
+    <section class="panel" aria-labelledby="results-title">
+      <div class="panel-head">
+        <span class="num">03 / EVIDENCE</span>
+        <h2 id="results-title">What the Talker prefers — and what it costs downstream</h2>
+        <span class="aside">Λ is a teacher-forced cross-entropy difference vs the fp32 reference, in nats/frame. Negative = the Talker prefers the candidate.</span>
+      </div>
+
+      <div class="results-grid">
+        <div class="table-block">
+          <div class="table-head">
+            <h3>Implementation sweep</h3>
+            <span>Λ · nats/frame</span>
+          </div>
+          <table class="data-table" aria-label="Talker preference by encoder implementation">
+            <thead>
+              <tr>
+                <th scope="col">Variant</th>
+                <th scope="col" class="num">Λ</th>
+                <th scope="col" class="bar-col"><span class="sr-only">Relative preference</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>moshi bf16</td>
+                <td class="num cool">−1.212</td>
+                <td class="bar-cell"><span class="bar-track"><span class="bar-fill" style="width:100%"></span></span></td>
+              </tr>
+              <tr>
+                <td>moshi bf16 · streaming</td>
+                <td class="num cool">−1.209</td>
+                <td class="bar-cell"><span class="bar-track"><span class="bar-fill" style="width:99.8%"></span></span></td>
+              </tr>
+              <tr>
+                <td>transformers bf16 · eager</td>
+                <td class="num">−0.511</td>
+                <td class="bar-cell"><span class="bar-track"><span class="bar-fill" style="width:42.2%"></span></span></td>
+              </tr>
+              <tr>
+                <td>transformers bf16 · sdpa</td>
+                <td class="num">−0.507</td>
+                <td class="bar-cell"><span class="bar-track"><span class="bar-fill" style="width:41.8%"></span></span></td>
+              </tr>
+              <tr>
+                <td>autocast</td>
+                <td class="num">−0.483</td>
+                <td class="bar-cell"><span class="bar-track"><span class="bar-fill" style="width:39.9%"></span></span></td>
+              </tr>
+              <tr>
+                <td>fp16</td>
+                <td class="num">−0.040</td>
+                <td class="bar-cell"><span class="bar-track"><span class="bar-fill" style="width:3.3%"></span></span></td>
+              </tr>
+              <tr>
+                <td>TF32</td>
+                <td class="num hot">+0.146</td>
+                <td class="bar-cell"><span class="bar-track"><span class="bar-fill zero"></span></span></td>
+              </tr>
+            </tbody>
+          </table>
+          <p class="table-note">The nearest rival is <b>0.70 nats behind</b>; fp16 and TF32 sit near zero. Calibration noise: ~0.01 nats/frame.</p>
+        </div>
+
+        <div class="table-block">
+          <div class="table-head">
+            <h3>Loud last frame by label source</h3>
+            <span>% of generations</span>
+          </div>
+          <table class="data-table" aria-label="Loud last frame rate by label source, Chinese and English">
+            <thead>
+              <tr>
+                <th scope="col">Label source</th>
+                <th scope="col" class="num">zh</th>
+                <th scope="col" class="num">en</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Unpadded · transformers fp32</td>
+                <td class="num hot">49</td>
+                <td class="num hot">55</td>
+              </tr>
+              <tr>
+                <td>Unpadded · transformers bf16</td>
+                <td class="num hot">44</td>
+                <td class="num hot">53</td>
+              </tr>
+              <tr>
+                <td>Unpadded · moshi bf16</td>
+                <td class="num cool">0</td>
+                <td class="num cool">0.8</td>
+              </tr>
+              <tr>
+                <td>Padded recipe</td>
+                <td class="num cool">0</td>
+                <td class="num cool">0.3</td>
+              </tr>
+              <tr>
+                <td>Real recordings</td>
+                <td class="num">0</td>
+                <td class="num">2.5</td>
+              </tr>
+            </tbody>
+          </table>
+          <p class="table-note">“Loud” = final 80 ms above <b>−20 dB</b> relative to the loudest 80 ms. The rate is threshold-sensitive: see the caution card.</p>
+        </div>
+      </div>
+
+      <div class="viz-grid">
+        <div class="viz">
+          <div class="viz-head">
+            <h3>Only the tail disagrees</h3>
+            <span>schematic · 32 cells</span>
+          </div>
+          <div class="matrix" aria-hidden="true">
+            <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+            <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="bad"></i>
+          </div>
+          <div class="legend">
+            <span><i></i> earlier frames 99.99%</span>
+            <span><i class="bad"></i> final frame 5.5%</span>
+          </div>
+          <p class="viz-note">Per-token agreement between transformers and kyutai on 512 utterances. Padding the tail to a 1,920-sample multiple makes <b>508 / 512</b> utterances fully identical.</p>
+        </div>
+
+        <div class="viz">
+          <div class="viz-head">
+            <h3>The audible tail</h3>
+            <span>Δ last 80 ms · dB</span>
+          </div>
+          <div class="energy">
+            <div class="energy-row">
+              <span class="e-label"><b>Unpadded labels</b><span class="lang">zh</span></span>
+              <span class="e-track"><span class="e-fill pos" style="width:46.5%"></span></span>
+              <span class="e-val pos">+22.3</span>
+            </div>
+            <div class="energy-row">
+              <span class="e-label"><b>Unpadded labels</b><span class="lang">en</span></span>
+              <span class="e-track"><span class="e-fill pos" style="width:14.6%"></span></span>
+              <span class="e-val pos">+7.0</span>
+            </div>
+            <div class="energy-row">
+              <span class="e-label"><b>Padded recipe</b><span class="lang">zh</span></span>
+              <span class="e-track"><span class="e-fill neg" style="width:11.9%"></span></span>
+              <span class="e-val neg">−5.7</span>
+            </div>
+            <div class="energy-row">
+              <span class="e-label"><b>Padded recipe</b><span class="lang">en</span></span>
+              <span class="e-track"><span class="e-fill neg" style="width:10%"></span></span>
+              <span class="e-val neg">−4.8</span>
+            </div>
+          </div>
+          <p class="viz-note">Energy change over the final 80 ms, relative to the loudest 80 ms. The unpadded labels teach the model to <b>end in a bang</b>; the recipe ends flat.</p>
+        </div>
+      </div>
+
+      <div class="crosscheck">
+        <b>Cross-model check.</b> CSM-1B reproduces the failure and inverts the precision preference: its unpadded last frame costs <span class="num">+119 nats</span> (199.4 vs 80.1), and padding brings it to 80.2. But CSM prefers fp32 over bf16 — precision has to be checked per model, not assumed.
+      </div>
+    </section>
+
+    <div class="duo">
+      <section class="panel strengths" aria-labelledby="strengths-title">
+        <div class="panel-head">
+          <span class="num">04 / STRENGTHS</span>
+          <h2 id="strengths-title">What earns trust</h2>
+        </div>
+        <ul class="ticklist">
+          <li>Every inference is read against a model trained on known labels, so the noise floor is <b>measured, not assumed</b>.</li>
+          <li>A headline-looking decoder probe is published as a <b>negative result</b> — with the calibration that kills it.</li>
+          <li>The bug's mechanism predicts the batch-size curve to within <b>0.03 nats</b>.</li>
+          <li>Three checks share no machinery: white-box regression, teacher-forced likelihood, sampled Talker codes.</li>
+          <li>Ships a recipe, <code>label_check</code>, <code>talker_tune</code> and all variant codes; 14 GB peak fits a 24 GB GPU.</li>
+        </ul>
+      </section>
+
+      <section class="panel limits" aria-labelledby="limits-title">
+        <div class="panel-head">
+          <span class="num">05 / LIMITATIONS</span>
+          <h2 id="limits-title">Where the evidence stops</h2>
+        </div>
+        <ul class="ticklist neg">
+          <li><b>Behavior, not weights:</b> a fine-tuned encoder behind a frozen quantizer would still pass the white-box test.</li>
+          <li>Codes are not unique: bf16 shifts <b>3–7%</b> in codebooks 1–4 across GPUs and PyTorch versions, ~24% over all 16.</li>
+          <li>Downstream evidence is LoRA on <b>two speakers and ~47 minutes</b>; full fine-tuning, new languages and expressive styles are untested.</li>
+          <li><b>No listening test.</b> “Loud” is an energy threshold, and 0% / 0.3% holds only at −20 / −15 dB.</li>
+          <li>The decoder probe is abandoned rather than repaired; band-limited Λ = −0.743 remains an admitted loose end.</li>
+        </ul>
+      </section>
+    </div>
+
+    <section class="panel" aria-labelledby="questions-title">
+      <div class="panel-head">
+        <span class="num">06 / OPEN</span>
+        <h2 id="questions-title">Questions for further exploration</h2>
+        <span class="aside">The loose ends are named, not hidden.</span>
+      </div>
+      <ol class="questions">
+        <li>Why does the Talker still prefer band-limited test speech (−0.743)? A small band-limited fraction, or a resampling step?</li>
+        <li>Would listeners rate the burst as a defect at conversational levels, given unchanged CER/WER?</li>
+        <li>What happens in streaming inference, where the final frame cannot be padded retroactively?</li>
+        <li>Can the decoder probe be rescued with a held-out candidate set, or is the signal absent from Code2Wav?</li>
+        <li>Does the fingerprint survive full fine-tuning and languages outside the Talker's ten?</li>
+        <li>Can a cheap runtime canary catch this class of silent corruption at data-prep time?</li>
+      </ol>
+    </section>
+
+  </div>
+
+  <footer class="foot">
+    <div class="foot-links">
+      <a href="./2611.32286.md">↗ Markdown source</a>
+      <a href="https://arxiv.org/abs/2611.32286" target="_blank" rel="noopener">arXiv 2611.32286</a>
+    </div>
+    <p class="build-note">Static dashboard generated from the bilingual source note. Not browser-verified.</p>
+  </footer>
+
+</main>
+
+</body>
+</html>

@@ -1,0 +1,1081 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>2611.31166 · Precision-Aware LR Transfer Across Block Count</title>
+<meta name="description" content="Dashboard for TipSweep: learning-rate transfer across trainable block count is precision-dependent — k^-1 under FP32 master weights, k^-1/2 under direct BF16.">
+<style>
+  :root{
+    --paper:#f5f2ea;
+    --panel:#fffdf8;
+    --ink:#15171b;
+    --muted:#5d6066;
+    --line:#dbd3c4;
+    --accent:#1b46b0;
+    --accent-soft:#e9eefb;
+    --caution:#9c311a;
+    --caution-soft:#f9ece7;
+    --caution-line:#e3c3b6;
+    --sans:-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    --mono:ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  }
+
+  *{box-sizing:border-box;}
+
+  html{-webkit-text-size-adjust:100%;}
+
+  body{
+    margin:0;
+    background:var(--paper);
+    color:var(--ink);
+    font-family:var(--sans);
+    font-size:16px;
+    line-height:1.62;
+    -webkit-font-smoothing:antialiased;
+    text-rendering:optimizeLegibility;
+  }
+
+  ::selection{background:var(--accent-soft);color:var(--ink);}
+
+  a{color:var(--accent);text-decoration:none;}
+  a:hover{text-decoration:underline;text-underline-offset:3px;}
+  a:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:1px;}
+
+  .wrap{
+    width:min(95vw,1100px);
+    margin:0 auto;
+    padding:0 0 56px;
+  }
+
+  /* ---------- fixed return nav ---------- */
+  .backlink{
+    position:fixed;
+    top:14px;
+    left:14px;
+    z-index:50;
+    display:inline-flex;
+    align-items:center;
+    gap:6px;
+    padding:8px 12px;
+    background:var(--panel);
+    border:1px solid var(--line);
+    border-radius:999px;
+    color:var(--ink);
+    font-family:var(--mono);
+    font-size:11px;
+    font-weight:600;
+    letter-spacing:.02em;
+    line-height:1;
+  }
+  .backlink:hover{
+    color:var(--accent);
+    border-color:var(--accent);
+    text-decoration:none;
+  }
+
+  /* ---------- hero ---------- */
+  .hero{
+    margin-top:74px;
+    padding:26px 28px 24px;
+    background-color:var(--panel);
+    background-image:
+      linear-gradient(rgba(27,70,176,.052) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(27,70,176,.052) 1px, transparent 1px);
+    background-size:44px 44px;
+    background-position:center top;
+    border:1px solid var(--line);
+    border-top:4px solid var(--accent);
+    border-radius:3px;
+  }
+
+  .hero-grid{
+    display:grid;
+    grid-template-columns:minmax(0,1.55fr) minmax(280px,.85fr);
+    gap:clamp(24px,4vw,48px);
+    align-items:end;
+  }
+
+  .kicker{
+    display:flex;
+    flex-wrap:wrap;
+    align-items:center;
+    gap:10px;
+    margin:0 0 18px;
+    color:var(--muted);
+    font-family:var(--mono);
+    font-size:10.5px;
+    font-weight:600;
+    letter-spacing:.13em;
+    line-height:1.4;
+    text-transform:uppercase;
+  }
+  .kicker .id{
+    padding:4px 7px;
+    background:var(--panel);
+    border:1px solid var(--line);
+    color:var(--ink);
+    letter-spacing:.08em;
+  }
+
+  .finding{
+    margin:0 0 18px;
+    font-size:clamp(2.05rem,4.6vw,3.95rem);
+    font-weight:700;
+    letter-spacing:-.035em;
+    line-height:1.04;
+    text-wrap:balance;
+  }
+  .finding .var{
+    color:var(--accent);
+    font-family:var(--mono);
+    font-weight:600;
+    letter-spacing:-.05em;
+    white-space:nowrap;
+  }
+  .finding sup{
+    font-size:.5em;
+    line-height:0;
+    vertical-align:.62em;
+  }
+
+  .paper-title{
+    margin:0 0 8px;
+    font-size:15px;
+    font-weight:600;
+    line-height:1.45;
+  }
+  .paper-title a{
+    color:var(--ink);
+    border-bottom:1px solid var(--line);
+  }
+  .paper-title a:hover{
+    color:var(--accent);
+    border-color:var(--accent);
+    text-decoration:none;
+  }
+
+  .byline{
+    margin:0 0 16px;
+    color:var(--muted);
+    font-family:var(--mono);
+    font-size:12px;
+    letter-spacing:.01em;
+    line-height:1.6;
+  }
+  .byline .sep{color:#b9b0a0;margin:0 6px;}
+  .byline b{color:var(--ink);font-weight:600;}
+
+  .chips{
+    display:flex;
+    flex-wrap:wrap;
+    gap:7px;
+    margin:0;
+    padding:0;
+    list-style:none;
+  }
+  .chips li{
+    padding:7px 9px;
+    background:var(--panel);
+    border:1px solid var(--line);
+    border-radius:2px;
+    color:var(--muted);
+    font-family:var(--mono);
+    font-size:10.5px;
+    font-weight:500;
+    letter-spacing:.03em;
+    line-height:1;
+  }
+
+  /* rule panel */
+  .rule-panel{
+    align-self:end;
+    background:var(--panel);
+    border:1px solid var(--ink);
+    border-radius:2px;
+  }
+  .rule-head{
+    display:flex;
+    justify-content:space-between;
+    gap:8px;
+    padding:9px 12px;
+    border-bottom:1px solid var(--ink);
+    font-family:var(--mono);
+    font-size:9.5px;
+    font-weight:600;
+    letter-spacing:.14em;
+    line-height:1.3;
+    text-transform:uppercase;
+  }
+  .rule-head span:last-child{color:var(--muted);letter-spacing:.06em;}
+  .rule-row{
+    padding:13px 14px 12px;
+    border-bottom:1px solid var(--line);
+  }
+  .rule-row .rl{
+    color:var(--muted);
+    font-family:var(--mono);
+    font-size:9px;
+    font-weight:600;
+    letter-spacing:.13em;
+    line-height:1.3;
+    text-transform:uppercase;
+  }
+  .rule-formula{
+    margin:5px 0 2px;
+    font-family:var(--mono);
+    font-size:clamp(1.45rem,2.6vw,1.9rem);
+    font-weight:600;
+    letter-spacing:-.05em;
+    line-height:1.15;
+    white-space:nowrap;
+  }
+  .rule-formula sup{font-size:.55em;vertical-align:.6em;line-height:0;}
+  .rule-note{
+    color:var(--muted);
+    font-size:11.5px;
+    line-height:1.45;
+  }
+  .rule-row.is-accent{
+    background:var(--accent-soft);
+    border-left:4px solid var(--accent);
+    padding-left:10px;
+  }
+  .rule-row.is-accent .rule-formula{color:var(--accent);}
+  .rule-foot{
+    padding:8px 12px;
+    color:var(--muted);
+    font-family:var(--mono);
+    font-size:9.5px;
+    font-weight:500;
+    letter-spacing:.02em;
+    line-height:1.45;
+  }
+
+  /* ---------- assets ---------- */
+  .asset-grid{
+    display:grid;
+    grid-template-columns:repeat(12,1fr);
+    gap:14px;
+    margin-top:14px;
+  }
+  .card{
+    background:var(--panel);
+    border:1px solid var(--line);
+    border-radius:3px;
+    padding:20px 20px 18px;
+  }
+
+  .metric{grid-column:span 4;border-top:4px solid var(--accent);}
+  .why{grid-column:span 4;border-top:4px solid var(--ink);}
+  .edge{
+    grid-column:span 4;
+    border-color:var(--caution-line);
+    border-top:4px solid var(--caution);
+    background:var(--caution-soft);
+  }
+
+  .eyebrow{
+    display:flex;
+    align-items:center;
+    gap:8px;
+    margin:0 0 12px;
+    color:var(--accent);
+    font-family:var(--mono);
+    font-size:9.5px;
+    font-weight:600;
+    letter-spacing:.14em;
+    line-height:1.3;
+    text-transform:uppercase;
+  }
+  .eyebrow::before{
+    content:"";
+    flex:0 0 16px;
+    height:1px;
+    background:currentColor;
+  }
+  .eyebrow.caution{color:var(--caution);}
+
+  .metric-num{
+    margin:2px 0 13px;
+    color:var(--accent);
+    font-family:var(--mono);
+    font-size:clamp(3.5rem,7vw,5.1rem);
+    font-weight:700;
+    letter-spacing:-.08em;
+    line-height:.88;
+  }
+  .metric-num .x{
+    font-size:.52em;
+    letter-spacing:-.02em;
+    vertical-align:.28em;
+  }
+  .metric-context{
+    margin:0 0 12px;
+    font-size:14px;
+    line-height:1.5;
+  }
+  .metric-context b{color:var(--ink);}
+
+  .metric-foot{
+    margin:0;
+    padding-top:10px;
+    border-top:1px solid var(--line);
+    color:var(--muted);
+    font-family:var(--mono);
+    font-size:10px;
+    font-weight:500;
+    letter-spacing:.01em;
+    line-height:1.55;
+  }
+  .edge .metric-foot{border-top-color:var(--caution-line);}
+
+  .card-copy{
+    margin:0 0 12px;
+    font-size:14.5px;
+    line-height:1.55;
+  }
+  .why .card-copy{font-size:16px;line-height:1.52;letter-spacing:-.005em;}
+  .edge .card-copy{color:#3b2019;font-weight:500;}
+
+  /* ---------- body ---------- */
+  .body{
+    display:grid;
+    grid-template-columns:repeat(12,1fr);
+    gap:14px;
+    margin-top:14px;
+  }
+  .method{grid-column:span 6;}
+  .results{grid-column:span 6;}
+
+  .card h2{
+    margin:0 0 12px;
+    font-size:1.3rem;
+    font-weight:700;
+    letter-spacing:-.022em;
+    line-height:1.22;
+  }
+  :where(.card) p{
+    margin:0 0 12px;
+    font-size:13.5px;
+    line-height:1.58;
+  }
+  :where(.card) p:last-child{margin-bottom:0;}
+
+  .flow{
+    margin:0 0 15px;
+    padding:0;
+    list-style:none;
+    counter-reset:step;
+  }
+  .flow li{
+    position:relative;
+    padding:0 0 12px 34px;
+    font-size:13.5px;
+    line-height:1.55;
+    counter-increment:step;
+  }
+  .flow li::before{
+    content:counter(step,decimal-leading-zero);
+    position:absolute;
+    top:1px;
+    left:0;
+    width:23px;
+    padding:1px 0;
+    background:var(--paper);
+    border:1px solid var(--line);
+    color:var(--accent);
+    font-family:var(--mono);
+    font-size:9.5px;
+    font-weight:600;
+    line-height:1.6;
+    text-align:center;
+  }
+  .flow li:last-child{padding-bottom:0;}
+  .flow b{font-weight:650;}
+
+  .formula{
+    margin:13px 0 14px;
+    padding:11px 13px;
+    background:var(--accent-soft);
+    border-left:3px solid var(--accent);
+    font-family:var(--mono);
+    font-size:12px;
+    line-height:1.65;
+  }
+  .formula b{
+    display:block;
+    font-size:15px;
+    font-weight:600;
+    letter-spacing:-.03em;
+    line-height:1.4;
+  }
+  .formula b sup{font-size:.62em;}
+  .formula span{
+    display:block;
+    margin-top:3px;
+    color:var(--muted);
+    font-size:10px;
+    letter-spacing:0;
+  }
+  .formula span sup{font-size:.78em;vertical-align:.3em;line-height:0;}
+
+  .flop{
+    margin-top:16px;
+    padding-top:12px;
+    border-top:1px solid var(--line);
+  }
+  .flop-label{
+    margin:0 0 8px !important;
+    color:var(--muted);
+    font-family:var(--mono);
+    font-size:9px !important;
+    font-weight:600;
+    letter-spacing:.11em;
+    line-height:1.4 !important;
+    text-transform:uppercase;
+  }
+  .flop-row{
+    display:grid;
+    grid-template-columns:repeat(4,1fr);
+    gap:6px;
+  }
+  .flop-cell{
+    padding:7px 7px 6px;
+    background:var(--paper);
+    border:1px solid var(--line);
+  }
+  .flop-cell b{
+    display:block;
+    font-family:var(--mono);
+    font-size:14px;
+    font-weight:700;
+    letter-spacing:-.03em;
+    line-height:1.2;
+  }
+  .flop-cell span{
+    display:block;
+    margin-top:2px;
+    color:var(--muted);
+    font-family:var(--mono);
+    font-size:8.5px;
+    line-height:1.35;
+  }
+  .flop-cell.warn b{color:var(--caution);}
+  .flop-cell.warn span{color:var(--caution);}
+
+  .method-note{
+    margin:10px 0 0 !important;
+    color:var(--muted);
+    font-family:var(--mono);
+    font-size:9.5px !important;
+    line-height:1.5 !important;
+  }
+
+  /* chart */
+  .figure{margin:0 0 12px;}
+  .chart{
+    display:block;
+    width:100%;
+    height:auto;
+    background:var(--panel);
+    border:1px solid var(--line);
+  }
+  .chart .grid line{stroke:var(--line);stroke-width:.8;}
+  .chart text{font-family:var(--mono);}
+  .chart .axis text{fill:var(--muted);font-size:10.5px;letter-spacing:.02em;}
+  .chart .axis-title{fill:var(--muted);font-size:10px;letter-spacing:.06em;}
+  .chart .series-bf16{
+    fill:none;
+    stroke:var(--accent);
+    stroke-width:2.6;
+    stroke-linecap:round;
+    stroke-linejoin:round;
+  }
+  .chart .series-fp32{
+    fill:none;
+    stroke:var(--ink);
+    stroke-width:2;
+    stroke-dasharray:6 4;
+    stroke-linecap:round;
+    stroke-linejoin:round;
+  }
+  .chart .dot-bf16{fill:var(--accent);}
+  .chart .dot-fp32{fill:var(--panel);stroke:var(--ink);stroke-width:1.5;}
+  .chart .legend text{fill:var(--muted);font-size:10.5px;}
+  .chart .legend .legend-strong{fill:var(--ink);}
+  .chart .swatch-bf16{stroke:var(--accent);stroke-width:2.6;stroke-linecap:round;}
+  .chart .swatch-fp32{stroke:var(--ink);stroke-width:2;stroke-dasharray:5 3;}
+
+  .caption{
+    margin:6px 0 13px;
+    color:var(--muted);
+    font-family:var(--mono);
+    font-size:9.5px;
+    font-weight:500;
+    line-height:1.5;
+    letter-spacing:.01em;
+  }
+
+  /* table */
+  .results table{
+    width:100%;
+    border-collapse:collapse;
+    font-size:11.5px;
+  }
+  .results caption{
+    padding:0 0 6px;
+    color:var(--muted);
+    font-family:var(--mono);
+    font-size:9px;
+    font-weight:600;
+    letter-spacing:.11em;
+    line-height:1.4;
+    text-align:left;
+    text-transform:uppercase;
+  }
+  .results caption sup{font-size:.8em;}
+  .results th{
+    padding:6px 4px;
+    border-bottom:1px solid var(--ink);
+    color:var(--muted);
+    font-family:var(--mono);
+    font-size:9px;
+    font-weight:600;
+    letter-spacing:.07em;
+    line-height:1.3;
+    text-align:right;
+    text-transform:uppercase;
+  }
+  .results th:first-child{text-align:left;}
+  .results td{
+    padding:7px 4px;
+    border-bottom:1px solid var(--line);
+    font-family:var(--mono);
+    font-size:11px;
+    font-variant-numeric:tabular-nums;
+    text-align:right;
+    white-space:nowrap;
+  }
+  .results td:first-child{
+    font-family:var(--sans);
+    font-size:11.5px;
+    line-height:1.4;
+    text-align:left;
+    white-space:normal;
+  }
+  .results tbody tr:hover{background:var(--accent-soft);}
+  .results .num-bf16{color:var(--accent);font-weight:600;}
+  .results tfoot td{
+    padding-top:8px;
+    border-bottom:0;
+    border-top:1px solid var(--ink);
+    color:var(--muted);
+    font-size:10.5px;
+  }
+  .table-note{
+    margin:8px 0 0 !important;
+    color:var(--muted);
+    font-family:var(--mono);
+    font-size:9.5px !important;
+    line-height:1.5 !important;
+  }
+
+  /* ---------- evidence strip ---------- */
+  .section-head{
+    display:flex;
+    flex-wrap:wrap;
+    align-items:baseline;
+    justify-content:space-between;
+    gap:8px;
+    margin:28px 0 10px;
+  }
+  .section-head .eyebrow{margin:0;}
+  .section-head .section-note{
+    color:var(--muted);
+    font-family:var(--mono);
+    font-size:9.5px;
+    letter-spacing:.04em;
+  }
+
+  .evidence{
+    display:grid;
+    grid-template-columns:repeat(3,1fr);
+    border-top:1px solid var(--ink);
+    border-bottom:1px solid var(--ink);
+  }
+  .stat{
+    padding:16px 18px 14px;
+    border-left:1px solid var(--line);
+  }
+  .stat:first-child{border-left:0;padding-left:0;}
+  .stat-num{
+    margin:0 0 7px;
+    font-family:var(--mono);
+    font-size:clamp(1.5rem,2.8vw,2.1rem);
+    font-weight:700;
+    letter-spacing:-.055em;
+    line-height:1;
+    white-space:nowrap;
+  }
+  .stat-num .arrow{color:var(--accent);padding:0 .1em;}
+  .stat p{
+    margin:0;
+    font-size:12.5px;
+    line-height:1.5;
+  }
+  .stat .note{
+    margin-top:6px;
+    color:var(--muted);
+    font-family:var(--mono);
+    font-size:9.5px;
+    line-height:1.45;
+  }
+
+  /* ---------- verdict ---------- */
+  .verdict{
+    display:grid;
+    grid-template-columns:repeat(12,1fr);
+    gap:14px;
+    margin-top:14px;
+  }
+  .strengths{grid-column:span 6;}
+  .limits{grid-column:span 6;}
+
+  .tick{
+    margin:0;
+    padding:0;
+    list-style:none;
+  }
+  .tick li{
+    position:relative;
+    padding:0 0 11px 19px;
+    font-size:13px;
+    line-height:1.55;
+  }
+  .tick li::before{
+    content:"";
+    position:absolute;
+    top:.55em;
+    left:0;
+    width:7px;
+    height:7px;
+    background:var(--accent);
+  }
+  .limits .tick li::before{
+    width:6px;
+    height:6px;
+    background:transparent;
+    border:1.5px solid var(--caution);
+  }
+  .tick li:last-child{padding-bottom:0;}
+  .tick b{font-weight:650;}
+
+  /* ---------- questions ---------- */
+  .questions{
+    margin-top:14px;
+    border-left:4px solid var(--accent);
+  }
+  .q-grid{
+    display:grid;
+    grid-template-columns:1fr 1fr;
+    gap:0 34px;
+  }
+  .q{
+    display:flex;
+    gap:12px;
+    padding:11px 0;
+    border-top:1px solid var(--line);
+  }
+  .q:nth-child(-n+2){border-top:0;padding-top:2px;}
+  .q .n{
+    flex:0 0 auto;
+    color:var(--accent);
+    font-family:var(--mono);
+    font-size:9.5px;
+    font-weight:600;
+    line-height:1.9;
+    letter-spacing:.04em;
+  }
+  .q p{
+    margin:0;
+    font-size:12.5px;
+    line-height:1.5;
+  }
+
+  /* ---------- footer ---------- */
+  .foot{
+    display:flex;
+    flex-wrap:wrap;
+    align-items:center;
+    justify-content:space-between;
+    gap:14px;
+    margin-top:28px;
+    padding-top:14px;
+    border-top:1px solid var(--ink);
+    color:var(--muted);
+    font-family:var(--mono);
+    font-size:10.5px;
+    line-height:1.5;
+  }
+  .foot a{
+    color:var(--ink);
+    border-bottom:1px solid var(--line);
+    padding-bottom:2px;
+  }
+  .foot a:hover{
+    color:var(--accent);
+    border-color:var(--accent);
+    text-decoration:none;
+  }
+  .foot-links{display:flex;flex-wrap:wrap;gap:18px;}
+
+  /* ---------- responsive ---------- */
+  @media (max-width:940px){
+    .hero-grid{grid-template-columns:1fr;align-items:start;gap:26px;}
+    .rule-panel{max-width:430px;}
+    .metric,.why{grid-column:span 6;}
+    .edge{grid-column:span 12;}
+    .method,.results{grid-column:span 12;}
+  }
+
+  @media (max-width:780px){
+    .strengths,.limits{grid-column:span 12;}
+    .evidence{grid-template-columns:1fr;}
+    .stat{border-left:0;border-top:1px solid var(--line);padding:13px 0;}
+    .stat:first-child{border-top:0;padding-top:0;}
+    .stat:last-child{padding-bottom:14px;}
+    .q-grid{grid-template-columns:1fr;}
+    .q:nth-child(2){border-top:1px solid var(--line);padding-top:11px;}
+    .q:first-child{border-top:0;padding-top:2px;}
+  }
+
+  @media (max-width:720px){
+    .wrap{width:calc(100vw - 32px);}
+    .hero{margin-top:66px;padding:20px 18px 18px;}
+    .finding{font-size:clamp(1.9rem,8.4vw,2.6rem);}
+    .metric,.why,.edge{grid-column:span 12;}
+    .flop-row{grid-template-columns:1fr 1fr;}
+    .chips li{font-size:10px;}
+    .backlink{top:10px;left:10px;font-size:10.5px;padding:7px 10px;}
+  }
+
+  @media print{
+    .backlink{display:none;}
+    .hero{margin-top:0;}
+    body{background:#fff;}
+  }
+</style>
+</head>
+<body>
+
+<a class="backlink" href="./index.html">↩ This week's digest</a>
+
+<main class="wrap">
+
+  <!-- ================= HERO ================= -->
+  <header class="hero">
+    <div class="hero-grid">
+      <div>
+        <div class="kicker">
+          <span class="id">arXiv 2611.31166</span>
+          <span>LLM post-training · scaling laws</span>
+        </div>
+
+        <h1 class="finding" id="finding">
+          The learning-rate exponent follows update precision:
+          <span class="var">η* ∝ k<sup>−1</sup></span> with FP32 master weights,
+          <span class="var">η* ∝ k<sup>−1/2</sup></span> with direct BF16.
+        </h1>
+
+        <p class="paper-title">
+          <a href="https://arxiv.org/abs/2611.31166" target="_blank" rel="noopener">Precision-Aware Learning Rate Transfer Across Block Count in LLM Post-Training ↗</a>
+        </p>
+
+        <p class="byline">
+          <b>Nan Chen</b> · <b>Soledad Villar</b> · <b>Soufiane Hayou</b>
+          <span class="sep">/</span> Johns Hopkins University
+          <span class="sep">/</span> 23 Nov 2026
+        </p>
+
+        <ul class="chips" aria-label="Topics">
+          <li>learning-rate transfer</li>
+          <li>mixed precision</li>
+          <li>SFT / DPO / RLVR</li>
+          <li>round-to-nearest</li>
+        </ul>
+      </div>
+
+      <aside class="rule-panel" aria-label="The precision-dependent scaling rule">
+        <div class="rule-head"><span>The rule</span><span>k₀ = 1 · all experiments</span></div>
+        <div class="rule-row">
+          <div class="rl">FP32 master weights</div>
+          <div class="rule-formula">η* ∝ k<sup>−1</sup></div>
+          <div class="rule-note">every stored update survives rounding</div>
+        </div>
+        <div class="rule-row is-accent">
+          <div class="rl">Direct BF16 updates</div>
+          <div class="rule-formula">η* ∝ k<sup>−1/2</sup></div>
+          <div class="rule-note">small updates are rounded away</div>
+        </div>
+        <div class="rule-foot">fitted slopes: −0.50…−0.57 (BF16) vs −0.80…−1.04 (FP32)</div>
+      </aside>
+    </div>
+  </header>
+
+  <!-- ================= ASSETS ================= -->
+  <section class="asset-grid" aria-label="Key assets">
+
+    <article class="card metric">
+      <p class="eyebrow">Headline cost</p>
+      <div class="metric-num">9.97<span class="x">×</span></div>
+      <p class="metric-context">fewer H200-hours for a 20-candidate LR search: <b>2.96 h</b> end-to-end versus <b>29.52 h</b> for a full-depth sweep.</p>
+      <p class="metric-foot">R=5 → 3.3× · R=10 → 6.0×<br>search alone at R=20: 1.48 h — one full-depth run</p>
+    </article>
+
+    <article class="card why">
+      <p class="eyebrow">Why it matters</p>
+      <p class="card-copy">Anyone who drops the FP32 master copy must raise the LR relative to the k⁻¹ rule: rounding changes the exponent, not just the constant.</p>
+      <p class="metric-foot">φ<sub>k</sub>(η) = D̃<sub>k</sub>(η) / D<sub>k</sub><br>measured share of the update that survives storage rounding</p>
+    </article>
+
+    <article class="card edge">
+      <p class="eyebrow caution">Critical edge</p>
+      <p class="card-copy">Three of six FP32 fits land at −0.80 to −0.90, not −1 — extrapolating k₀=1 to k=32 misplaces the rate by ~1.9×, one full grid point, with no confidence intervals on β.</p>
+      <p class="metric-foot">flat optima · 2× grid · no CIs</p>
+    </article>
+
+  </section>
+
+  <!-- ================= BODY ================= -->
+  <section class="body" aria-label="Method and results">
+
+    <article class="card method">
+      <p class="eyebrow">01 / Method</p>
+      <h2>Search the tail, rescale to depth</h2>
+
+      <ol class="flow">
+        <li>Freeze all but the last <b>k₀ = 1</b> transformer block; run R learning-rate trials on a 2× log₂ grid.</li>
+        <li>Keep the rate η̂ that minimizes EMA-smoothed final training loss.</li>
+        <li>Rescale to k trainable blocks: <b>(k₀/k)·η̂</b> for FP32 masters, <b>√(k₀/k)·η̂</b> for direct BF16.</li>
+        <li>Retrain the last k blocks — or all L — at the transferred rate.</li>
+      </ol>
+
+      <p>A first-order loss model explains the split. Round-to-nearest BF16 swallows small coordinate updates, so realized reduction grows as Θ(kη²) instead of Θ(kη). Assume a stable Θ(1) loss drop at the optimum and φ<sub>k</sub>(η) = Θ(η<sup>α</sup>): then</p>
+
+      <div class="formula">
+        <b>η<sub>k</sub> = Θ(k<sup>−1/(1+α)</sup>)</b>
+        <span>α = 0 → k<sup>−1</sup> (FP32) &nbsp;·&nbsp; α = 1 → k<sup>−1/2</sup> (BF16 round-to-nearest)</span>
+      </div>
+
+      <p>Because the frozen prefix is deterministic, its block-(L−k₀) features are cached once and reused: a cached trial costs (3k₀+2γ)c FLOPs per token versus (3L+2γ)c at full depth.</p>
+
+      <div class="flop">
+        <p class="flop-label">Analytical FLOP savings · Llama-2-7B · k₀=1</p>
+        <div class="flop-row">
+          <div class="flop-cell"><b>8.0×</b><span>R = 16</span></div>
+          <div class="flop-cell"><b>11.8×</b><span>R = 32</span></div>
+          <div class="flop-cell"><b>15.7×</b><span>R = 64</span></div>
+          <div class="flop-cell warn"><b>0.7×</b><span>R = 1 — loses</span></div>
+        </div>
+      </div>
+
+      <p class="method-note">Near-flat optima make grid-point selection noise-sensitive; the paper claims qualitative, not exact, numerical agreement.</p>
+    </article>
+
+    <article class="card results">
+      <p class="eyebrow">02 / Results</p>
+      <h2>One exponent per precision</h2>
+
+      <p>Across SFT, DPO and RLVR, direct BF16 fits stay near −0.5; FP32 lands between −0.80 and −1.04, drifting furthest from theory where optima are flat.</p>
+
+      <figure class="figure">
+        <svg class="chart" viewBox="0 0 460 240" role="img" aria-labelledby="chartTitle chartDesc">
+          <title id="chartTitle">Optimal learning rate versus trainable block count</title>
+          <desc id="chartDesc">Schematic log-log plot of the theoretical slopes. Direct BF16 updates scale as k to the minus one half; FP32 master weights scale as k to the minus one. Both start at the same rate when k equals one.</desc>
+
+          <g class="grid" aria-hidden="true">
+            <line x1="46" y1="32.7" x2="444" y2="32.7"/>
+            <line x1="46" y1="49.5" x2="444" y2="49.5"/>
+            <line x1="46" y1="66.2" x2="444" y2="66.2"/>
+            <line x1="46" y1="82.9" x2="444" y2="82.9"/>
+            <line x1="46" y1="99.6" x2="444" y2="99.6"/>
+            <line x1="46" y1="116.4" x2="444" y2="116.4"/>
+            <line x1="46" y1="133.1" x2="444" y2="133.1"/>
+            <line x1="46" y1="149.8" x2="444" y2="149.8"/>
+            <line x1="46" y1="166.5" x2="444" y2="166.5"/>
+            <line x1="46" y1="183.3" x2="444" y2="183.3"/>
+            <line x1="46" y1="200" x2="444" y2="200"/>
+            <line x1="46" y1="16" x2="46" y2="200"/>
+            <line x1="125.6" y1="16" x2="125.6" y2="200"/>
+            <line x1="205.2" y1="16" x2="205.2" y2="200"/>
+            <line x1="284.8" y1="16" x2="284.8" y2="200"/>
+            <line x1="364.4" y1="16" x2="364.4" y2="200"/>
+            <line x1="444" y1="16" x2="444" y2="200"/>
+          </g>
+
+          <g class="axis" aria-hidden="true">
+            <text x="38" y="32.7" text-anchor="end" dominant-baseline="middle">1×</text>
+            <text x="38" y="66.2" text-anchor="end" dominant-baseline="middle">½×</text>
+            <text x="38" y="99.6" text-anchor="end" dominant-baseline="middle">¼×</text>
+            <text x="38" y="133.1" text-anchor="end" dominant-baseline="middle">⅛×</text>
+            <text x="38" y="166.5" text-anchor="end" dominant-baseline="middle">1/16×</text>
+            <text x="38" y="200" text-anchor="end" dominant-baseline="middle">1/32×</text>
+
+            <text x="46" y="217" text-anchor="middle">1</text>
+            <text x="125.6" y="217" text-anchor="middle">2</text>
+            <text x="205.2" y="217" text-anchor="middle">4</text>
+            <text x="284.8" y="217" text-anchor="middle">8</text>
+            <text x="364.4" y="217" text-anchor="middle">16</text>
+            <text x="444" y="217" text-anchor="middle">32</text>
+
+            <text x="245" y="234" text-anchor="middle">trainable blocks k (log₂ grid)</text>
+          </g>
+          <text class="axis-title" x="11" y="108" transform="rotate(-90 11 108)" text-anchor="middle" aria-hidden="true">η* relative to k=1</text>
+
+          <polyline class="series-fp32" points="46,32.7 125.6,66.2 205.2,99.6 284.8,133.1 364.4,166.5 444,200" aria-hidden="true"/>
+          <polyline class="series-bf16" points="46,32.7 125.6,49.5 205.2,66.2 284.8,82.9 364.4,99.6 444,116.4" aria-hidden="true"/>
+
+          <g class="dots-bf16" aria-hidden="true">
+            <circle class="dot-bf16" cx="46" cy="32.7" r="3"/>
+            <circle class="dot-bf16" cx="125.6" cy="49.5" r="3"/>
+            <circle class="dot-bf16" cx="205.2" cy="66.2" r="3"/>
+            <circle class="dot-bf16" cx="284.8" cy="82.9" r="3"/>
+            <circle class="dot-bf16" cx="364.4" cy="99.6" r="3"/>
+            <circle class="dot-bf16" cx="444" cy="116.4" r="3"/>
+          </g>
+          <g class="dots-fp32" aria-hidden="true">
+            <circle class="dot-fp32" cx="46" cy="32.7" r="2.8"/>
+            <circle class="dot-fp32" cx="125.6" cy="66.2" r="2.8"/>
+            <circle class="dot-fp32" cx="205.2" cy="99.6" r="2.8"/>
+            <circle class="dot-fp32" cx="284.8" cy="133.1" r="2.8"/>
+            <circle class="dot-fp32" cx="364.4" cy="166.5" r="2.8"/>
+            <circle class="dot-fp32" cx="444" cy="200" r="2.8"/>
+          </g>
+
+          <g class="legend" aria-hidden="true">
+            <line class="swatch-bf16" x1="256" y1="24" x2="274" y2="24"/>
+            <text x="280" y="27.5"><tspan class="legend-strong">BF16</tspan> · theory β = −0.50</text>
+            <line class="swatch-fp32" x1="256" y1="40" x2="274" y2="40"/>
+            <text x="280" y="43.5"><tspan class="legend-strong">FP32</tspan> · theory β = −1.00</text>
+          </g>
+        </svg>
+        <figcaption class="caption">Lines show theoretical slopes; dots are illustrative, not per-run measurements. Fitted β is in the table below.</figcaption>
+      </figure>
+
+      <table>
+        <caption>Fitted exponent β · η* ∝ k<sup>β</sup> · k ∈ {1…L}</caption>
+        <thead>
+          <tr>
+            <th scope="col">Setting</th>
+            <th scope="col">FP32</th>
+            <th scope="col">BF16</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>Llama-3.2-1B · SFT</td><td>−0.90</td><td class="num-bf16">−0.50</td></tr>
+          <tr><td>DeepSeek-Coder-6.7B · SFT</td><td>−0.81</td><td class="num-bf16">−0.50</td></tr>
+          <tr><td>Llama-3.2-1B · DPO</td><td>−1.00</td><td class="num-bf16">−0.50</td></tr>
+          <tr><td>OLMo-2-7B · DPO</td><td>−1.04</td><td class="num-bf16">−0.51</td></tr>
+          <tr><td>Llama-3.1-8B · RLVR</td><td>−0.80</td><td class="num-bf16">−0.57</td></tr>
+        </tbody>
+        <tfoot>
+          <tr><td>Theory</td><td>−1.00</td><td>−0.50</td></tr>
+        </tfoot>
+      </table>
+      <p class="table-note">RLVR: L=32, 100 steps — the loosest BF16 fit.</p>
+    </article>
+
+  </section>
+
+  <!-- ================= EVIDENCE ================= -->
+  <div class="section-head">
+    <p class="eyebrow">03 / Evidence</p>
+    <span class="section-note">transfer quality, not just training loss</span>
+  </div>
+
+  <section class="evidence" aria-label="Supporting evidence">
+    <div class="stat">
+      <div class="stat-num">47.6<span class="arrow">→</span>65.2</div>
+      <p>HumanEval pass@1, DeepSeek-Coder-6.7B after transfer (FP32 full-parameter; BF16 full-depth: 64.0).</p>
+      <p class="note">reference Magicoder-DS: 66.5</p>
+    </div>
+    <div class="stat">
+      <div class="stat-num">≤ 1</div>
+      <p>problem separates the BF16 and FP32 transferred rates on either benchmark.</p>
+      <p class="note">despite an 8× gap in selected LR</p>
+    </div>
+    <div class="stat">
+      <div class="stat-num">19 / 20</div>
+      <p>prescribed rates matched the sweep-selected rate in the Llama-3.2-1B profiling.</p>
+      <p class="note">SFT + DPO, first 3,000 steps</p>
+    </div>
+  </section>
+
+  <!-- ================= VERDICT ================= -->
+  <section class="verdict" aria-label="Strengths and limitations">
+
+    <article class="card strengths">
+      <p class="eyebrow">04 / Strengths</p>
+      <h2>Why the result is believable</h2>
+      <ul class="tick">
+        <li><b>Three ablations point at one mechanism.</b> FP16 saturates at ~2³ smaller η, stochastic rounding restores k⁻¹, and FP32 gradients with BF16 writes still give −1/2 — weight-update rounding is the cause.</li>
+        <li><b>The model predicts cases it did not fit.</b> It anticipates the FP16 and stochastic-rounding results, and the (k₀/k) versus √(k₀/k) forms the experiments confirm.</li>
+        <li><b>Cost accounting is honest.</b> It includes cache build, the final full-depth run, and R=1 where the method loses (0.7×).</li>
+        <li><b>Placement is rate-invariant, not loss-invariant.</b> Random blocks — and, at k=1, mid-depth blocks — beat last-k at fixed k, a useful surprise against the “train the last layers” default.</li>
+        <li><b>Reproducibility is concrete.</b> Code, configs, hardware tables, exact LRs and three seeds — even if the headline hours stay hardware-specific.</li>
+      </ul>
+    </article>
+
+    <article class="card limits">
+      <p class="eyebrow caution">04 / Limitations</p>
+      <h2>Where it stops</h2>
+      <ul class="tick">
+        <li><b>Only the learning rate transfers.</b> Weight decay, batch size, warmup and schedule are untested.</li>
+        <li><b>On-policy RL breaks the cache.</b> Prefix features change every step, so the speedup falls below the 3× ceiling; the rule is validated, the search speedup is not.</li>
+        <li><b>LoRA already violates the rule.</b> FP32 adapters scale as k<sup>−1/2</sup>, and the cause — the BA factorization — is left to future work.</li>
+        <li><b>k₀ is always 1.</b> The “smaller k₀ is a worse proxy” trade-off is derived from FLOPs, never measured, and there is no head-only baseline.</li>
+        <li><b>The consumer-GPU story carries a 336.8 GiB cache</b> — and the final full-depth run does not fit on that 16 GiB card.</li>
+      </ul>
+    </article>
+
+  </section>
+
+  <!-- ================= QUESTIONS ================= -->
+  <section class="card questions" aria-label="Open questions">
+    <p class="eyebrow">05 / Open questions</p>
+    <div class="q-grid">
+      <div class="q">
+        <span class="n">Q1</span>
+        <p>Does k<sup>−1/2</sup> survive at 70B and L=80+, where the frozen LM head’s γ term dominates the cost model?</p>
+      </div>
+      <div class="q">
+        <span class="n">Q2</span>
+        <p>What sets α for FP8 weights or 8-bit optimizer states — the effective mantissa?</p>
+      </div>
+      <div class="q">
+        <span class="n">Q3</span>
+        <p>Why does LoRA decouple the exponent from precision: BA gradient scaling, rank, or Init[A] dynamics?</p>
+      </div>
+      <div class="q">
+        <span class="n">Q4</span>
+        <p>Can partial prefix caching — recompute every N steps — recover meaningful savings for on-policy RL?</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= FOOTER ================= -->
+  <footer class="foot">
+    <span>2611.31166 · TipSweep · 2026-11-23</span>
+    <span class="foot-links">
+      <a href="./2611.31166.md">↗ Markdown source</a>
+      <a href="https://arxiv.org/abs/2611.31166" target="_blank" rel="noopener">arXiv abstract</a>
+      <a href="https://github.com/NanChanNN/TipSweep" target="_blank" rel="noopener">Code</a>
+    </span>
+  </footer>
+
+</main>
+
+</body>
+</html>

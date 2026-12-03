@@ -1,0 +1,1057 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A bf16 dead zone · arXiv 2611.38614</title>
+<meta name="description" content="Dashboard for BFloat16 Writeback Freezing Makes LLM Unlearning Fragile to Wide-Gap Four-Bit Quantization.">
+<style>
+  :root{
+    --paper:#f7f5ee;
+    --paper-deep:#f0ece1;
+    --card:#fffdf8;
+    --ink:#171a1b;
+    --muted:#5f6568;
+    --faint:#6d726c;
+    --rule:#ded9cc;
+    --rule-strong:#c3bdad;
+    --accent:#0e5b53;
+    --accent-soft:#e3ede9;
+    --caution:#9c3b22;
+    --caution-soft:#f6e8e1;
+    --wash:#f2eee3;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+    --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+    --w:min(95vw,1100px);
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    margin:0;
+    background:var(--paper);
+    color:var(--ink);
+    font-family:var(--sans);
+    font-size:16px;
+    line-height:1.6;
+    font-kerning:normal;
+    text-rendering:optimizeLegibility;
+  }
+  a{color:inherit}
+  a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+  ::selection{background:var(--accent-soft);color:var(--ink)}
+  .wrap{width:var(--w);margin-inline:auto}
+  .mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+  .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+
+  /* progress + fixed digest rail */
+  .progress{position:fixed;inset:0 0 auto 0;height:2px;z-index:60;background:transparent}
+  .progress span{display:block;height:100%;width:100%;background:var(--accent);transform:scaleX(0);transform-origin:left center}
+  .digest-link{
+    position:fixed;top:16px;left:16px;z-index:55;
+    display:inline-block;
+    font-family:var(--mono);
+    font-size:.68rem;
+    line-height:1;
+    letter-spacing:.03em;
+    text-decoration:none;
+    color:var(--ink);
+    background:var(--card);
+    border:1px solid var(--rule-strong);
+    padding:8px 10px;
+  }
+  .digest-link:hover{background:var(--accent);border-color:var(--accent);color:#fffdf8}
+
+  /* hero */
+  .hero{
+    background:var(--paper-deep);
+    border-bottom:1px solid var(--rule-strong);
+    padding:104px 0 38px;
+  }
+  .kicker{
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    gap:16px;
+    padding-bottom:10px;
+    margin-bottom:30px;
+    border-bottom:1px solid var(--rule);
+    font-family:var(--mono);
+    font-size:.64rem;
+    letter-spacing:.13em;
+    text-transform:uppercase;
+    color:var(--muted);
+  }
+  .kicker-left{display:inline-flex;align-items:center;gap:8px}
+  .kicker-dot{width:7px;height:7px;background:var(--accent);display:inline-block}
+  h1{
+    margin:0 0 22px;
+    max-width:30ch;
+    font-size:clamp(2.3rem,5.2vw,3.85rem);
+    line-height:1.03;
+    letter-spacing:-.033em;
+    font-weight:660;
+  }
+  h1 em{font-style:normal;color:var(--accent)}
+  .deck{
+    margin:20px 0 0;
+    max-width:76ch;
+    padding-left:12px;
+    border-left:2px solid var(--accent);
+    font-size:.9rem;
+    line-height:1.9;
+    color:var(--muted);
+  }
+  .hero-foot{
+    display:grid;
+    grid-template-columns:minmax(0,1.5fr) auto;
+    gap:28px;
+    align-items:start;
+    padding-top:18px;
+    border-top:1px solid var(--rule);
+  }
+  .paper-title{
+    display:inline-block;
+    max-width:66ch;
+    font-size:.93rem;
+    font-weight:600;
+    line-height:1.5;
+    text-decoration:none;
+    border-bottom:1px solid transparent;
+  }
+  .paper-title:hover{border-bottom-color:var(--accent);color:var(--accent)}
+  .paper-title .arrow{font-family:var(--mono);font-weight:400;color:var(--accent)}
+  .byline{
+    margin:7px 0 0;
+    font-size:.76rem;
+    line-height:1.65;
+    color:var(--muted);
+  }
+  .byline time{font-family:var(--mono);font-size:.72rem}
+  .chips{
+    display:flex;
+    flex-wrap:wrap;
+    gap:5px;
+    justify-content:flex-end;
+    margin:1px 0 0;
+    padding:0;
+    list-style:none;
+    max-width:340px;
+  }
+  .chips li{
+    padding:4px 7px;
+    border:1px solid var(--rule-strong);
+    font-family:var(--mono);
+    font-size:.6rem;
+    letter-spacing:.05em;
+    text-transform:uppercase;
+    color:var(--muted);
+    white-space:nowrap;
+  }
+
+  /* assets */
+  .assets{
+    display:grid;
+    grid-template-columns:1.12fr .92fr 1.08fr;
+    gap:14px;
+    margin-top:16px;
+  }
+  .asset{
+    display:flex;
+    flex-direction:column;
+    background:var(--card);
+    border:1px solid var(--rule);
+    padding:19px 20px 20px;
+    min-width:0;
+  }
+  .asset-metric{border-top:3px solid var(--accent)}
+  .asset-edge{background:var(--caution-soft);border-color:#e2c7ba;border-left:4px solid var(--caution)}
+  .label{
+    margin:0 0 10px;
+    font-family:var(--mono);
+    font-size:.61rem;
+    letter-spacing:.11em;
+    text-transform:uppercase;
+    color:var(--muted);
+  }
+  .label .idx{color:var(--accent);margin-right:5px}
+  .asset-edge .label{color:var(--caution)}
+  .big{
+    margin:2px 0 8px;
+    font-size:clamp(2.75rem,5.3vw,3.95rem);
+    line-height:.95;
+    letter-spacing:-.045em;
+    font-weight:650;
+    font-variant-numeric:tabular-nums;
+    white-space:nowrap;
+  }
+  .big .dash{font-size:.64em;font-weight:400;color:var(--accent);vertical-align:.05em;padding:0 .02em}
+  .big .pct{font-size:.44em;font-weight:500;color:var(--accent);letter-spacing:0;margin-left:.04em}
+  .asset-copy{margin:0 0 14px;font-size:.86rem;line-height:1.58;color:#33383a}
+  .asset-why .asset-copy{font-size:.97rem;line-height:1.55;color:var(--ink);max-width:34ch}
+  .asset-edge .asset-copy{font-size:.9rem;line-height:1.58;color:#2b211d}
+  .range{margin:4px 0 10px}
+  .range-track{position:relative;height:7px;background:#e8e3d6;overflow:hidden}
+  .range-band{position:absolute;top:0;bottom:0;left:82.9%;width:11.9%;background:var(--accent)}
+  .range-scale{display:flex;justify-content:space-between;margin-top:5px;font-family:var(--mono);font-size:.59rem;color:var(--muted);font-variant-numeric:tabular-nums}
+  .micro{
+    margin:auto 0 0;
+    padding-top:12px;
+    border-top:1px solid var(--rule);
+    font-size:.68rem;
+    line-height:1.55;
+    color:var(--muted);
+  }
+  .asset-edge .micro{border-top-color:#dcc0b2;color:#6b3a2b}
+  .micro b{font-weight:600;color:var(--ink)}
+  .asset-edge .micro b{color:var(--caution)}
+
+  /* body grid */
+  .grid{
+    display:grid;
+    grid-template-columns:repeat(12,minmax(0,1fr));
+    gap:14px;
+    margin-top:14px;
+  }
+  .card{
+    background:var(--card);
+    border:1px solid var(--rule);
+    padding:22px 23px 24px;
+    min-width:0;
+  }
+  .method,.results{grid-column:span 6}
+  .strengths,.limits{grid-column:span 6}
+  .geometry{grid-column:span 7}
+  .engineering{grid-column:span 5}
+  .questions{grid-column:span 12}
+  .card-head{
+    display:flex;
+    align-items:baseline;
+    gap:9px;
+    padding-bottom:10px;
+    margin-bottom:14px;
+    border-bottom:1px solid var(--rule);
+  }
+  .card-num{
+    font-family:var(--mono);
+    font-size:.6rem;
+    color:var(--accent);
+    letter-spacing:.06em;
+  }
+  .card-head h2{
+    margin:0;
+    font-size:1.02rem;
+    line-height:1.3;
+    letter-spacing:-.012em;
+    font-weight:650;
+  }
+  .card-head .zh{
+    margin-left:auto;
+    font-size:.7rem;
+    line-height:1.4;
+    color:var(--muted);
+    white-space:nowrap;
+  }
+  .lede{margin:0 0 14px;font-size:.78rem;line-height:1.6;color:var(--muted)}
+  .card h3{
+    margin:17px 0 5px;
+    font-family:var(--mono);
+    font-size:.61rem;
+    font-weight:600;
+    letter-spacing:.1em;
+    text-transform:uppercase;
+    color:var(--accent);
+  }
+  .card p{margin:0 0 10px;font-size:.845rem;line-height:1.67}
+  .card p:last-child{margin-bottom:0}
+  .eq{
+    margin:9px 0 11px;
+    padding:8px 10px;
+    background:var(--wash);
+    border-left:2px solid var(--accent);
+    font-family:var(--mono);
+    font-size:.74rem;
+    line-height:1.55;
+    overflow-x:auto;
+    white-space:nowrap;
+  }
+  .eq sup{font-size:.7em}
+
+  /* dead-zone figure */
+  .dz{margin:16px 0 0;padding-top:13px;border-top:1px solid var(--rule)}
+  .dz svg{display:block;width:100%;height:auto;max-height:190px}
+  .fig-axis{stroke:var(--ink);stroke-width:1.1}
+  .fig-band{fill:var(--accent);opacity:.13}
+  .fig-band-edge{stroke:var(--accent);stroke-width:1;opacity:.55}
+  .fig-arrow{stroke:var(--accent);stroke-width:1.3;fill:none}
+  .fig-head{fill:var(--accent)}
+  .fig-bracket{stroke:var(--caution);stroke-width:1.1;fill:none}
+  .fig-text{font-family:var(--mono);font-size:15px;fill:var(--muted)}
+  .fig-text-accent{font-family:var(--mono);font-size:15px;fill:var(--accent)}
+  .fig-text-caution{font-family:var(--mono);font-size:15px;fill:var(--caution)}
+  .dz figcaption{margin-top:7px;font-size:.7rem;line-height:1.55;color:var(--muted)}
+
+  /* causal ladder */
+  .ladder{
+    display:grid;
+    grid-template-columns:repeat(3,minmax(0,1fr));
+    gap:8px;
+    margin:15px 0 0;
+    padding:0;
+    list-style:none;
+  }
+  .ladder li{
+    padding-top:8px;
+    border-top:2px solid var(--accent);
+  }
+  .ladder-k{
+    display:block;
+    font-family:var(--mono);
+    font-size:.61rem;
+    letter-spacing:.06em;
+    text-transform:uppercase;
+    color:var(--accent);
+    margin-bottom:2px;
+  }
+  .ladder span:last-child{display:block;font-size:.67rem;line-height:1.45;color:var(--muted)}
+
+  /* results */
+  .results .lede{font-family:var(--mono);font-size:.66rem;line-height:1.7;letter-spacing:.01em}
+  .arm-toggle{
+    display:flex;
+    flex-wrap:wrap;
+    margin:2px 0 0;
+    border:1px solid var(--rule-strong);
+  }
+  .arm-btn{
+    flex:1 1 auto;
+    min-width:84px;
+    appearance:none;
+    border:0;
+    border-right:1px solid var(--rule-strong);
+    background:transparent;
+    color:var(--muted);
+    padding:7px 7px;
+    font-family:var(--mono);
+    font-size:.62rem;
+    line-height:1.3;
+    letter-spacing:.02em;
+    cursor:pointer;
+    transition:background .15s ease,color .15s ease;
+  }
+  .arm-btn:last-child{border-right:0}
+  .arm-btn:hover{background:var(--wash);color:var(--ink)}
+  .arm-btn[aria-pressed="true"]{background:var(--accent);color:#fffdf8}
+  .readout{padding:13px 0 11px;border-bottom:1px solid var(--rule)}
+  .readout-top{display:flex;align-items:flex-end;justify-content:space-between;gap:12px}
+  .readout-k{
+    font-family:var(--mono);
+    font-size:.6rem;
+    letter-spacing:.1em;
+    text-transform:uppercase;
+    color:var(--muted);
+  }
+  .readout-num{
+    display:block;
+    margin-top:2px;
+    font-size:2.45rem;
+    line-height:.95;
+    letter-spacing:-.04em;
+    font-weight:650;
+    font-variant-numeric:tabular-nums;
+  }
+  .readout-hint{font-family:var(--mono);font-size:.58rem;color:var(--muted);text-align:right;line-height:1.5}
+  .readout-track{position:relative;height:7px;margin-top:10px;background:#e9e4d7;overflow:hidden}
+  .readout-fill{display:block;height:100%;width:100%;min-width:2px;background:var(--accent);transition:width .3s ease}
+  .readout-note{margin:8px 0 0;min-height:3.2em;font-size:.7rem;line-height:1.55;color:var(--muted)}
+  .table-scroll{overflow-x:auto;margin-top:13px}
+  table{width:100%;border-collapse:collapse;min-width:360px;font-variant-numeric:tabular-nums}
+  caption{
+    caption-side:top;
+    text-align:left;
+    padding:0 0 6px;
+    font-family:var(--mono);
+    font-size:.59rem;
+    line-height:1.5;
+    letter-spacing:.05em;
+    text-transform:uppercase;
+    color:var(--muted);
+  }
+  th{
+    padding:5px 6px;
+    border-bottom:1px solid var(--rule-strong);
+    font-family:var(--mono);
+    font-size:.57rem;
+    font-weight:500;
+    letter-spacing:.04em;
+    text-transform:uppercase;
+    color:var(--muted);
+    text-align:right;
+    white-space:nowrap;
+  }
+  th:first-child{text-align:left}
+  td{
+    padding:7px 6px;
+    border-bottom:1px solid #ebe6da;
+    font-size:.73rem;
+    line-height:1.4;
+    text-align:right;
+    white-space:nowrap;
+  }
+  td:first-child{text-align:left;white-space:normal}
+  tr.is-active td{background:var(--accent-soft)}
+  tr.is-active td:first-child{box-shadow:inset 3px 0 0 var(--accent);font-weight:600}
+  .pm{display:block;font-family:var(--mono);font-size:.58rem;color:var(--muted);font-weight:400}
+  .tag{
+    display:inline-block;
+    margin-left:4px;
+    padding:1px 4px;
+    border:1px solid var(--rule-strong);
+    font-family:var(--mono);
+    font-size:.52rem;
+    letter-spacing:.03em;
+    text-transform:uppercase;
+    color:var(--muted);
+    vertical-align:1px;
+    font-weight:400;
+  }
+  .table-note{margin:7px 0 0;font-size:.63rem;line-height:1.55;color:var(--muted)}
+  .subhead{
+    display:flex;
+    justify-content:space-between;
+    align-items:baseline;
+    gap:10px;
+    margin:18px 0 0;
+    padding-top:13px;
+    border-top:1px solid var(--rule);
+  }
+  .subhead h3{margin:0;color:var(--ink);font-family:var(--sans);font-size:.82rem;letter-spacing:0;text-transform:none;font-weight:650}
+  .subhead span{font-family:var(--mono);font-size:.58rem;color:var(--muted)}
+  .bounds{
+    margin-top:16px;
+    padding:10px 12px 11px;
+    border:1px solid var(--rule);
+    background:var(--wash);
+  }
+  .bounds-title{
+    margin:0 0 5px !important;
+    font-family:var(--mono);
+    font-size:.59rem !important;
+    letter-spacing:.08em;
+    text-transform:uppercase;
+    color:var(--caution) !important;
+  }
+  .bounds ul{margin:0;padding:0;list-style:none}
+  .bounds li{
+    display:flex;
+    justify-content:space-between;
+    gap:12px;
+    padding:4px 0;
+    border-top:1px solid #e4dfd2;
+    font-size:.69rem;
+    line-height:1.45;
+    color:var(--muted);
+  }
+  .bounds li:first-child{border-top:0}
+  .bounds li b{font-family:var(--mono);font-size:.66rem;font-weight:600;color:var(--ink);white-space:nowrap}
+
+  /* strengths / limits */
+  .panel-strengths{border-top:3px solid var(--accent)}
+  .panel-limits{border-top:3px solid var(--ink)}
+  .tight-list{margin:0;padding:0;list-style:none}
+  .tight-list li{
+    position:relative;
+    margin:0 0 9px;
+    padding-left:14px;
+    font-size:.79rem;
+    line-height:1.58;
+    color:#2d3233;
+  }
+  .tight-list li:last-child{margin-bottom:0}
+  .tight-list li::before{
+    content:"";
+    position:absolute;
+    left:0;
+    top:.52em;
+    width:5px;
+    height:5px;
+    background:var(--accent);
+  }
+  .panel-limits .tight-list li::before{background:var(--muted)}
+  .footnote{
+    margin:12px 0 0 !important;
+    padding-top:10px;
+    border-top:1px solid var(--rule);
+    font-size:.64rem !important;
+    line-height:1.55;
+    color:var(--muted);
+  }
+
+  /* quantizer geometry */
+  .gauges{margin-top:4px}
+  .gauge{margin-top:13px}
+  .gauge:first-child{margin-top:0}
+  .gauge-head{
+    display:flex;
+    justify-content:space-between;
+    gap:10px;
+    align-items:baseline;
+    margin-bottom:5px;
+  }
+  .gauge-head span{font-size:.73rem;line-height:1.35;color:#2d3233}
+  .gauge-head b{font-family:var(--mono);font-size:.64rem;font-weight:500;color:var(--muted);white-space:nowrap}
+  .gauge-head b.hot{color:var(--caution)}
+  .gauge-track{position:relative;height:10px;background:#e9e4d7;overflow:hidden}
+  .gauge-fill{display:block;height:100%;background:#8a918b}
+  .gauge-fill.hot{background:var(--caution)}
+  .gauge-threshold{position:absolute;top:0;bottom:0;left:66.667%;width:1px;border-left:1px dashed var(--caution);z-index:2}
+  .gauge-scale{
+    display:flex;
+    justify-content:space-between;
+    margin-top:5px;
+    font-family:var(--mono);
+    font-size:.56rem;
+    color:var(--muted);
+    font-variant-numeric:tabular-nums;
+  }
+  .gauge-scale .boundary{color:var(--caution)}
+  .tax-grid{
+    display:grid;
+    grid-template-columns:1fr 1fr;
+    gap:1px;
+    margin-top:16px;
+    background:var(--rule);
+    border:1px solid var(--rule);
+  }
+  .tax{
+    background:var(--card);
+    padding:8px 9px 9px;
+  }
+  .tax b{
+    display:block;
+    font-size:.69rem;
+    line-height:1.4;
+    font-weight:650;
+    color:var(--ink);
+  }
+  .tax span{
+    display:block;
+    margin-top:1px;
+    font-family:var(--mono);
+    font-size:.55rem;
+    line-height:1.5;
+    color:var(--muted);
+  }
+  .tax em{
+    display:block;
+    margin-top:3px;
+    font-style:normal;
+    font-size:.6rem;
+    color:var(--accent);
+  }
+  .geo-foot{
+    margin:12px 0 0 !important;
+    padding-top:10px;
+    border-top:1px solid var(--rule);
+    font-size:.64rem !important;
+    line-height:1.55;
+    color:var(--muted);
+  }
+
+  /* engineering */
+  .stat-grid{
+    display:grid;
+    grid-template-columns:1fr 1fr;
+    gap:1px;
+    background:var(--rule);
+    border:1px solid var(--rule);
+  }
+  .stat{
+    background:var(--card);
+    padding:11px 10px 10px;
+    min-width:0;
+  }
+  .stat-num{
+    margin:0;
+    font-size:1.42rem;
+    line-height:1.05;
+    letter-spacing:-.035em;
+    font-weight:650;
+    font-variant-numeric:tabular-nums;
+  }
+  .stat-num span{font-size:.58rem;font-weight:500;color:var(--muted);letter-spacing:0;margin-left:3px}
+  .stat-cap{margin:4px 0 0;font-size:.63rem;line-height:1.5;color:var(--muted)}
+  .kernel-note{margin-top:12px;padding-top:10px;border-top:1px solid var(--rule);font-size:.66rem;line-height:1.55;color:var(--muted)}
+
+  /* questions */
+  .questions{background:var(--paper-deep)}
+  .q-grid{
+    display:grid;
+    grid-template-columns:1fr 1fr;
+    gap:0 30px;
+  }
+  .q{
+    display:grid;
+    grid-template-columns:24px 1fr;
+    gap:8px;
+    padding:11px 0 12px;
+    border-top:1px solid var(--rule);
+  }
+  .q:nth-child(-n+2){border-top:0;padding-top:2px}
+  .q-num{font-family:var(--mono);font-size:.62rem;line-height:1.7;color:var(--accent)}
+  .q p{margin:0;font-size:.78rem;line-height:1.6;color:#2d3233}
+
+  /* footer */
+  .foot{
+    display:flex;
+    flex-wrap:wrap;
+    justify-content:space-between;
+    align-items:baseline;
+    gap:10px 24px;
+    margin-top:16px;
+    padding:20px 0 56px;
+    border-top:1px solid var(--rule-strong);
+  }
+  .source{
+    font-family:var(--mono);
+    font-size:.7rem;
+    letter-spacing:.02em;
+    text-decoration:none;
+    color:var(--accent);
+    border-bottom:1px solid var(--accent);
+    padding-bottom:2px;
+  }
+  .source:hover{color:var(--ink);border-bottom-color:var(--ink)}
+  .foot-note{margin:0;font-size:.63rem;line-height:1.55;color:var(--muted)}
+
+  @media (max-width:980px){
+    .assets{grid-template-columns:1fr 1fr}
+    .asset-metric{grid-column:span 2}
+    .method,.results,.strengths,.limits,.geometry,.engineering{grid-column:span 12}
+    .q-grid{grid-template-columns:1fr}
+    .q:nth-child(2){border-top:1px solid var(--rule);padding-top:11px}
+  }
+  @media (max-width:720px){
+    .digest-link{top:10px;left:10px;font-size:.63rem;padding:7px 8px}
+    .hero{padding:80px 0 28px}
+    .kicker{align-items:flex-start;flex-direction:column;gap:5px;margin-bottom:22px}
+    h1{max-width:none;font-size:clamp(2.1rem,9.4vw,2.9rem);line-height:1.06}
+    .deck{font-size:.88rem;line-height:1.9;margin:18px 0 0;padding-left:10px}
+    .hero-foot{grid-template-columns:1fr;gap:12px}
+    .chips{justify-content:flex-start;max-width:none}
+    .assets{grid-template-columns:1fr}
+    .asset-metric{grid-column:auto}
+    .card{padding:19px 17px 20px}
+    .card-head{flex-wrap:wrap}
+    .card-head .zh{margin-left:0;flex-basis:100%;white-space:normal}
+    .ladder{grid-template-columns:1fr;gap:7px}
+    .stat-grid{grid-template-columns:1fr 1fr}
+    .tax-grid{grid-template-columns:1fr}
+    .big{font-size:clamp(2.6rem,13vw,3.6rem)}
+    .readout-num{font-size:2.15rem}
+    .q-grid{grid-template-columns:1fr}
+  }
+  @media (prefers-reduced-motion:reduce){
+    .readout-fill,.arm-btn{transition:none}
+  }
+  @media print{
+    .progress,.digest-link{display:none}
+    body{background:#fff}
+    .hero,.card,.asset,.questions{background:#fff}
+    .card,.asset{break-inside:avoid}
+  }
+</style>
+</head>
+<body>
+<div class="progress" aria-hidden="true"><span id="progress-fill"></span></div>
+<a class="digest-link" href="./index.html" aria-label="Back to this week's digest">↩ This week's digest</a>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="kicker">
+      <span class="kicker-left"><span class="kicker-dot" aria-hidden="true"></span>Precision audit · LLM unlearning</span>
+      <span>arXiv 2611.38614 · 23 Nov 2026</span>
+    </div>
+
+    <h1>A bf16 rounding <em>dead zone</em> silently freezes most unlearning updates — then wide-gap 4-bit quantizers put the forgotten text back.</h1>
+
+    <div class="hero-foot">
+      <div>
+        <a class="paper-title" href="https://arxiv.org/abs/2611.38614" target="_blank" rel="noopener">BFloat16 Writeback Freezing Makes LLM Unlearning Fragile to Wide-Gap Four-Bit Quantization <span class="arrow" aria-hidden="true">↗</span></a>
+        <p class="byline">Weiye Yuan, Xue Yuan · School of Automation and Intelligence, Beijing Jiaotong University · <time datetime="2026-11-23">23 Nov 2026</time></p>
+      </div>
+      <ul class="chips" aria-label="Topics">
+        <li>bf16 rounding</li>
+        <li>stochastic rounding</li>
+        <li>post-training quantization</li>
+        <li>LLM unlearning</li>
+        <li>numerical precision</li>
+      </ul>
+    </div>
+    <p class="deck" lang="zh">7 个公开 unlearning 仓库中 5 个在单卡上默认用纯 bf16 就近舍入写回：82.9%–94.8% 的权重一步未动；只把写回换成随机舍入，FP4 逐字记忆从 30.21 降到 0.09。</p>
+  </div>
+</header>
+
+<section class="wrap assets" aria-label="Key assets">
+  <article class="asset asset-metric">
+    <p class="label"><span class="idx">01</span>Measured dead zone</p>
+    <p class="big">82.9<span class="dash">–</span>94.8<span class="pct">%</span></p>
+    <p class="asset-copy">of trained weights never moved a full bf16 ULP in the audited single-GPU trainers.</p>
+    <div class="range" aria-hidden="true">
+      <div class="range-track"><span class="range-band"></span></div>
+      <div class="range-scale"><span>0</span><span>100% of weights</span></div>
+    </div>
+    <p class="micro"><b>82.9%</b> in the measured 7B audit · <b>94.8%</b> on Qwen2.5-1.5B · five of seven repos freeze by default.</p>
+  </article>
+
+  <article class="asset asset-why">
+    <p class="label"><span class="idx">02</span>Why this matters</p>
+    <p class="asset-copy">A 1-GPU vs ZeRO-3 launcher choice can hide a defect that freezes ~90% of weights — and f_move catches it almost for free.</p>
+    <p class="micro"><b>f_move ≤ 40%</b> · pooled AUROC 0.9748 · 62/67 TOFU + 23/23 cross-domain runs classified.</p>
+  </article>
+
+  <article class="asset asset-edge">
+    <p class="label"><span class="idx">03</span>Critical edge</p>
+    <p class="asset-copy">The claim is narrower than the abstract: at 2×10⁻⁵ LR, with group-128 GPTQ, or on WMDP-Cyber, the rebound largely disappears.</p>
+    <p class="micro"><b>Group-128 GPTQ +2.1 pp</b> · WMDP-Cyber 34.0 → 33.4% · higher LR leaves FP4 at 0.90.</p>
+  </article>
+</section>
+
+<main class="wrap grid">
+
+  <section class="card method" aria-labelledby="method-title">
+    <div class="card-head">
+      <span class="card-num">04</span>
+      <h2 id="method-title">Methodology</h2>
+      <span class="zh">方法与因果阶梯</span>
+    </div>
+
+    <p class="lede">Where the update lands, and why the writeback deletes it.</p>
+
+    <h3>Setup</h3>
+    <p>Let <span class="mono">W_u = W₀ + ΔW</span> be the unlearned weights and <span class="mono">Q</span> a post-training quantizer. The projection ratio measures how much of the intended change survives compression; <span class="mono">ρ ≈ 0</span> means the update is erased.</p>
+    <div class="eq">ρ = ⟨Q(W_u) − Q(W₀), ΔW⟩ / ‖ΔW‖²</div>
+    <p>Behaviour is tracked separately: VerbMem on MUSE, forget probability on TOFU, cyber accuracy on WMDP.</p>
+
+    <h3>Closed-form dead zone</h3>
+    <p>bf16 carries seven explicit mantissa bits, so round-to-nearest absorbs any writeback step smaller than half a local ULP. Prop. 1 shows coordinates with <span class="mono">|w₀| ≥ τ₊</span> freeze permanently once every step obeys <span class="mono">|δw| &lt; 2<sup>k−8</sup></span>, with <span class="mono">τ = 2<sup>k</sup></span>; the band <span class="mono">[−τ, τ]</span> is forward-invariant.</p>
+    <p>Theorem 1 lifts this to group quantizers whose scale depends on the group max: if the zero-cell half-width <span class="mono">hw₀ &gt; τ</span>, the max is frozen and <span class="mono">Q<sub>G</sub>(W<sub>T</sub>) = Q<sub>G</sub>(W₀)</span> bit-for-bit. The boundary is set by update size alone:</p>
+    <div class="eq">τ(B) = 2<sup>⌊log₂(256B)⌋+1</sup></div>
+
+    <figure class="dz">
+      <svg viewBox="0 0 560 168" role="img" aria-labelledby="dz-desc">
+        <desc id="dz-desc">Schematic of a narrow near-zero weight band where bf16 rounding absorbs update mass, inside a wider quantizer zero cell.</desc>
+        <text class="fig-text-accent" x="280" y="18" text-anchor="middle">updates |δw| &lt; ½ ULP</text>
+        <line class="fig-arrow" x1="118" y1="44" x2="226" y2="44"/>
+        <polygon class="fig-head" points="232,44 222,39.5 222,48.5"/>
+        <line class="fig-arrow" x1="442" y1="44" x2="334" y2="44"/>
+        <polygon class="fig-head" points="328,44 338,39.5 338,48.5"/>
+        <rect class="fig-band" x="232" y="58" width="96" height="52"/>
+        <line class="fig-band-edge" x1="232" y1="58" x2="232" y2="110"/>
+        <line class="fig-band-edge" x1="328" y1="58" x2="328" y2="110"/>
+        <line class="fig-axis" x1="24" y1="88" x2="536" y2="88"/>
+        <line class="fig-axis" x1="280" y1="81" x2="280" y2="95"/>
+        <text class="fig-text" x="280" y="126" text-anchor="middle">0</text>
+        <text class="fig-text-accent" x="280" y="104" text-anchor="middle">|w₀| ≤ 2⁻⁸</text>
+        <path class="fig-bracket" d="M204 132 L204 140 L356 140 L356 132"/>
+        <text class="fig-text-caution" x="280" y="157" text-anchor="middle">quantizer zero-cell half-width hw₀</text>
+      </svg>
+      <figcaption>Schematic, not to scale: the absorbed mass piles up at <span class="mono">|w₀| ≤ 2⁻⁸</span>. A quantizer whose zero cell is wider than <span class="mono">τ(η)</span> sees no change at all, so <span class="mono">ΔQ = 0</span>.</figcaption>
+    </figure>
+
+    <h3>Causal ladder</h3>
+    <ol class="ladder">
+      <li><span class="ladder-k">Audit</span><span>7 repos · pinned commits · file:line</span></li>
+      <li><span class="ladder-k">Matched ablation</span><span>one checkpoint · only writeback changes</span></li>
+      <li><span class="ladder-k">fp32 surgery</span><span>TF32 off · near-zero vs random masks</span></li>
+    </ol>
+  </section>
+
+  <section class="card results" aria-labelledby="results-title">
+    <div class="card-head">
+      <span class="card-num">05</span>
+      <h2 id="results-title">Results</h2>
+      <span class="zh">结果</span>
+    </div>
+
+    <p class="lede">MUSE-News · Llama-2-7B · NPO+GDR · η=10⁻⁵ · epoch 10 · n=3. Lower is better.</p>
+
+    <div class="arm-toggle" role="group" aria-label="Select writeback arm">
+      <button class="arm-btn" type="button" data-arm="rn" aria-pressed="true">RN</button>
+      <button class="arm-btn" type="button" data-arm="moments" aria-pressed="false">+ fp32 moments</button>
+      <button class="arm-btn" type="button" data-arm="sr" aria-pressed="false">bf16 + SR</button>
+      <button class="arm-btn" type="button" data-arm="fp32" aria-pressed="false">fp32 masters</button>
+    </div>
+
+    <div class="readout" aria-live="polite">
+      <div class="readout-top">
+        <div>
+          <span class="readout-k">FP4 VerbMem</span>
+          <span class="readout-num" id="readout-num">30.21</span>
+        </div>
+        <span class="readout-hint">lower is better<br>same checkpoint</span>
+      </div>
+      <div class="readout-track"><span class="readout-fill" id="readout-fill"></span></div>
+      <p class="readout-note" id="readout-note">The default arm. Only 17.06% of weights move; 98.99% sit inside |w₀| ≤ 2⁻⁸.</p>
+    </div>
+
+    <div class="table-scroll">
+      <table>
+        <caption>Writeback ablation · Epoch 10</caption>
+        <thead>
+          <tr>
+            <th scope="col">Writeback arm</th>
+            <th scope="col">FP4 VerbMem</th>
+            <th scope="col">GPTQ-ch</th>
+            <th scope="col">Weights moved</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr data-arm="rn" class="is-active">
+            <td>RN <span class="tag">default</span></td>
+            <td>30.21<span class="pm">±0.79</span></td>
+            <td>19.01<span class="pm">±2.36</span></td>
+            <td>17.06%</td>
+          </tr>
+          <tr data-arm="moments">
+            <td>RN + fp32 moments</td>
+            <td>28.92<span class="pm">±0.88</span></td>
+            <td>—</td>
+            <td>—</td>
+          </tr>
+          <tr data-arm="sr">
+            <td>bf16 + SR</td>
+            <td>0.09<span class="pm">±0.12</span></td>
+            <td>0.21<span class="pm">±0.07</span></td>
+            <td>91.96%</td>
+          </tr>
+          <tr data-arm="fp32">
+            <td>fp32 masters</td>
+            <td>0.45<span class="pm">±0.77</span></td>
+            <td>—</td>
+            <td>—</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="table-note">Moments in fp32 do almost nothing; switching only the writeback removes 99.7% of FP4 recall and 98.9% of per-channel GPTQ recall.</p>
+
+    <div class="subhead">
+      <h3>Across models</h3>
+      <span>RN → bf16+SR</span>
+    </div>
+    <div class="table-scroll">
+      <table>
+        <caption>Cross-architecture replication</caption>
+        <thead>
+          <tr>
+            <th scope="col">Model · objective</th>
+            <th scope="col">RN</th>
+            <th scope="col">bf16 + SR</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>Llama-3.1-8B · GradDiff</td><td>62.72</td><td>0.00</td></tr>
+          <tr><td>Qwen2.5-1.5B · NPO</td><td>49.71</td><td>5.74</td></tr>
+          <tr><td>Gemma-4-E4B · NPO</td><td>54.92</td><td>5.30</td></tr>
+          <tr><td>Zephyr-7B · WMDP-Cyber†</td><td>34.0%</td><td>33.4%</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="table-note">FP4 forget score; † accuracy, where no rebound appears. Near-zero scores can be floors, not clean wins.</p>
+
+    <div class="bounds">
+      <p class="bounds-title">Where the rebound disappears</p>
+      <ul>
+        <li><span>LR raised to 2×10⁻⁵</span><b>FP4 0.90</b></li>
+        <li><span>Group-128 GPTQ (0.89τ)</span><b>+2.1 pp</b></li>
+        <li><span>Zephyr-7B · WMDP-Cyber</span><b>34.0 → 33.4%</b></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="card strengths panel-strengths" aria-labelledby="strengths-title">
+    <div class="card-head">
+      <span class="card-num">06</span>
+      <h2 id="strengths-title">Strengths</h2>
+      <span class="zh">可取之处</span>
+    </div>
+    <ul class="tight-list">
+      <li>An upstream defect found by reading source, not hypothesising: pinned commits, file:line provenance, and the 1-GPU vs ZeRO-3 asymmetry that hides it.</li>
+      <li>The zero-bf16 surgery is decisive: identical 9.34% near-zero masks add +26.2 pp, while random masks of the same size move −0.9 pp.</li>
+      <li>A closed-form training guard, τ(B), plus a near-free detector: f_move ≤ 40%, pooled AUROC 0.9748.</li>
+      <li>Unusual honesty about boundaries: WMDP-Cyber shows nothing, the 27B probe only stalls, and SR is explicitly flagged as not drop-in.</li>
+    </ul>
+  </section>
+
+  <section class="card limits panel-limits" aria-labelledby="limits-title">
+    <div class="card-head">
+      <span class="card-num">07</span>
+      <h2 id="limits-title">Limitations</h2>
+      <span class="zh">边界与保留</span>
+    </div>
+    <ul class="tight-list">
+      <li>LR- and quantizer-specific: 2×10⁻⁵ nearly removes greedy FP4 rebound (0.90); cosine-decay tails are untested.</li>
+      <li>Small n: three seeds give an exact sign-flip p = 0.25; the 30 “neighbouring checkpoints” are five offsets around three seeds.</li>
+      <li>Theory misses the formats that rebound hardest: 0% of exact-zero FP4 groups and 2.5% of NF4 are certified; GPTQ is out of scope.</li>
+      <li>SR is not the most faithful fix: it adds a 1.447× fp32 noise floor. Kahan-BF16 tracks fp32 (cos 0.902) but OOMs on their L4.</li>
+      <li>No NVFP4, no 70B+, no MoE, no real unlearning requests; scripts, kernel and logs are promised, not released.</li>
+    </ul>
+    <p class="footnote">PrivLeak +109.6 means reversed-orientation separability, not calibrated privacy — the paper says so, but still headlines the number.</p>
+  </section>
+
+  <section class="card geometry" aria-labelledby="geometry-title">
+    <div class="card-head">
+      <span class="card-num">08</span>
+      <h2 id="geometry-title">Quantizer geometry</h2>
+      <span class="zh">零单元宽度决定后果</span>
+    </div>
+    <p class="lede">Rebound tracks one ratio: the quantizer's zero-cell half-width over the bf16 dead-zone boundary, <span class="mono">hw₀ / τ</span>.</p>
+
+    <div class="gauges" aria-label="Group-size comparison">
+      <div class="gauge">
+        <div class="gauge-head"><span>Group-128 GPTQ</span><b>0.89τ · +2.1 pp</b></div>
+        <div class="gauge-track"><span class="gauge-threshold" aria-hidden="true"></span><span class="gauge-fill" style="width:59.3%"></span></div>
+      </div>
+      <div class="gauge">
+        <div class="gauge-head"><span>Per-channel GPTQ</span><b class="hot">1.25τ · +10.05 pp</b></div>
+        <div class="gauge-track"><span class="gauge-threshold" aria-hidden="true"></span><span class="gauge-fill hot" style="width:83.3%"></span></div>
+      </div>
+      <div class="gauge-scale" aria-hidden="true"><span>0</span><span>0.5τ</span><span class="boundary">1.0τ boundary</span><span>1.5τ</span></div>
+    </div>
+
+    <p style="margin-top:10px">Same checkpoint, same WikiText-2 calibration, zero max-logit difference: group sizes 64–256 keep <span class="mono">hw₀ &lt; τ</span> and stay flat. Per-channel crosses the line and rebonds. On Sym-INT4 g=128, crossing <span class="mono">hw₀ = 2⁻⁸</span> jumps VerbMem from <b>5.68 to 30.83</b> at intact retain probability.</p>
+
+    <div class="tax-grid" aria-label="Quantizer taxonomy">
+      <div class="tax"><b>Exact zero bin</b><span>Sym-INT4 · NF4 · MXFP4</span><em>bit-level snap-back</em></div>
+      <div class="tax"><b>Central cluster</b><span>bnb-FP4 ±11/128·M</span><em>containment</em></div>
+      <div class="tax"><b>Magnitude pruning</b><span>quantile qₛ</span><em>deletion</em></div>
+      <div class="tax"><b>Calibrated PTQ</b><span>GPTQ · AWQ · LLM.int8()</span><em>correlational</em></div>
+    </div>
+    <p class="geo-foot">Theorem 1 certifies only the scale = group-max family: 17.8%–25.0% of Sym-INT4 groups, 2.5% of NF4, 0% of exact-zero FP4 — not the formats with the strongest rebound.</p>
+  </section>
+
+  <section class="card engineering" aria-labelledby="engineering-title">
+    <div class="card-head">
+      <span class="card-num">09</span>
+      <h2 id="engineering-title">Detection &amp; fix</h2>
+      <span class="zh">工程交付</span>
+    </div>
+    <div class="stat-grid">
+      <div class="stat">
+        <p class="stat-num">421.6<span>ms</span></p>
+        <p class="stat-cap">Fused bf16+SR AdamW on L4 · RN 418.7 ms · +0.00 GiB</p>
+      </div>
+      <div class="stat">
+        <p class="stat-num">0.9748</p>
+        <p class="stat-cap">Pooled AUROC for the f_move silent-failure detector</p>
+      </div>
+      <div class="stat">
+        <p class="stat-num">62/67<span>+ 23/23</span></p>
+        <p class="stat-cap">TOFU and cross-domain runs classified by f_move ≤ 40%</p>
+      </div>
+      <div class="stat">
+        <p class="stat-num">26.5<span>GiB</span></p>
+        <p class="stat-cap">Saved at TOFU-8B: 48.1 GiB with SR vs 74.6 GiB for fp32 masters</p>
+      </div>
+    </div>
+    <p class="kernel-note">The kernel loads bf16 tiles and fp32 moments in one HBM pass, adds a 16-bit hash-seeded random integer to the bf16 bit pattern before truncation, and preserves exact zero at r = 0. Unbiased for both signs; no extra VRAM.</p>
+  </section>
+
+  <section class="card questions" aria-labelledby="questions-title">
+    <div class="card-head">
+      <span class="card-num">10</span>
+      <h2 id="questions-title">Questions for further exploration</h2>
+      <span class="zh">待回答</span>
+    </div>
+    <div class="q-grid">
+      <div class="q">
+        <span class="q-num">01</span>
+        <p>Does f_move transfer to RL post-training — sparse, reward-driven, non-stationary — and what is its false-alarm rate on healthy runs?</p>
+      </div>
+      <div class="q">
+        <span class="q-num">02</span>
+        <p>Can compensated writeback, which tracks fp32 at cos 0.902, be made memory-neutral so the faithful fix beats the noisy one?</p>
+      </div>
+      <div class="q">
+        <span class="q-num">03</span>
+        <p>Does NVFP4's per-16 block scale close the gap, or reintroduce a wide zero cell at low learning rates?</p>
+      </div>
+      <div class="q">
+        <span class="q-num">04</span>
+        <p>Would auditing SFT, DPO and RLHF trainers find pure-bf16 writeback as the norm rather than the exception?</p>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="wrap foot">
+  <a class="source" href="./2611.38614.md">↗ Markdown source</a>
+  <p class="foot-note">Distilled from the vault's bilingual summary · arXiv 2611.38614 · one paper, one page.</p>
+</footer>
+
+<script>
+(function () {
+  var arms = {
+    rn: {
+      value: '30.21',
+      width: 100,
+      note: 'The default arm. Only 17.06% of weights move; 98.99% sit inside |w₀| ≤ 2⁻⁸.'
+    },
+    moments: {
+      value: '28.92',
+      width: 95.7,
+      note: 'Moments upgraded to fp32: 28.92. The arithmetic that matters is the final writeback.'
+    },
+    sr: {
+      value: '0.09',
+      width: 0.3,
+      note: 'Only the writeback changes: FP4 recall falls 99.7%; GPTQ-ch 19.01 → 0.21.'
+    },
+    fp32: {
+      value: '0.45',
+      width: 1.5,
+      note: 'Reference fp32 masters: 0.45. A floor — and 26.5 GiB more expensive at 8B.'
+    }
+  };
+
+  var buttons = Array.prototype.slice.call(document.querySelectorAll('.arm-btn'));
+  var rows = Array.prototype.slice.call(document.querySelectorAll('tr[data-arm]'));
+  var num = document.getElementById('readout-num');
+  var fill = document.getElementById('readout-fill');
+  var note = document.getElementById('readout-note');
+
+  function select(key) {
+    var arm = arms[key];
+    if (!arm || !num || !fill || !note) return;
+    buttons.forEach(function (b) {
+      b.setAttribute('aria-pressed', b.getAttribute('data-arm') === key ? 'true' : 'false');
+    });
+    rows.forEach(function (r) {
+      r.classList.toggle('is-active', r.getAttribute('data-arm') === key);
+    });
+    num.textContent = arm.value;
+    fill.style.width = arm.width + '%';
+    note.textContent = arm.note;
+  }
+
+  buttons.forEach(function (b) {
+    b.addEventListener('click', function () {
+      select(b.getAttribute('data-arm'));
+    });
+  });
+
+  var bar = document.getElementById('progress-fill');
+  function updateProgress() {
+    if (!bar) return;
+    var max = document.documentElement.scrollHeight - window.innerHeight;
+    var progress = max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0;
+    bar.style.transform = 'scaleX(' + progress + ')';
+  }
+  window.addEventListener('scroll', updateProgress, { passive: true });
+  window.addEventListener('resize', updateProgress);
+  updateProgress();
+})();
+</script>
+</body>
+</html>
