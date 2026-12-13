@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ANCHOR — KV-cache compaction keeps tool-call fidelity at 4x · 2612.02283</title>
+<style>
+:root{
+  --ink:#12161c;
+  --ink-2:#39434f;
+  --ink-3:#68727e;
+  --paper:#fbfbf9;
+  --card:#ffffff;
+  --line:#dcdfe3;
+  --line-2:#e9ebee;
+  --accent:#12508f;
+  --accent-mid:#3d7cba;
+  --accent-soft:#eaf1f8;
+  --dark:#12171d;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0;background:var(--paper);color:var(--ink);
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",Helvetica,Arial,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+  font-size:16px;line-height:1.55;-webkit-font-smoothing:antialiased;
+}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+.backnav{
+  position:fixed;top:14px;left:14px;z-index:60;
+  background:var(--card);border:1px solid var(--line);border-radius:999px;
+  padding:7px 14px;font-size:12.5px;font-weight:600;letter-spacing:.01em;
+  color:var(--ink-2);box-shadow:0 1px 2px rgba(16,22,28,.06);
+}
+.backnav:hover{color:var(--accent);border-color:var(--accent-mid);text-decoration:none}
+.wrap{width:min(95vw,1100px);margin:0 auto;padding:74px 0 60px}
+
+/* hero */
+.kicker{
+  font-family:var(--mono);font-size:11.5px;letter-spacing:.09em;text-transform:uppercase;
+  color:var(--ink-3);display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:18px;
+}
+.kicker .dot{width:4px;height:4px;border-radius:50%;background:var(--accent);display:inline-block}
+.finding{
+  margin:0 0 22px;font-size:clamp(2.05rem,5.1vw,4.05rem);line-height:1.06;
+  letter-spacing:-.028em;font-weight:760;max-width:20ch;
+}
+.finding em{font-style:normal;color:var(--accent);position:relative;white-space:nowrap}
+.finding em::after{content:"";position:absolute;left:-.04em;right:-.04em;bottom:.03em;height:.09em;background:var(--accent-soft);z-index:-1}
+.underhero{border-top:1px solid var(--line);padding-top:14px;display:grid;grid-template-columns:1fr auto;gap:6px 26px;align-items:start}
+.ptitle{grid-column:1/-1;font-size:17px;font-weight:640;letter-spacing:-.01em;color:var(--ink);line-height:1.35;max-width:62ch}
+.ptitle:hover{color:var(--accent)}
+.authline{font-size:12.5px;color:var(--ink-3);line-height:1.5}
+.authline b{color:var(--ink-2);font-weight:600}
+.stamp{font-family:var(--mono);font-size:11.5px;color:var(--ink-3);text-align:right;white-space:nowrap}
+.chips{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.chips span{
+  font-size:10.5px;font-family:var(--mono);letter-spacing:.03em;color:var(--accent);
+  background:var(--accent-soft);border-radius:3px;padding:2px 7px;
+}
+
+/* asset row */
+.assets{display:grid;grid-template-columns:1.02fr .98fr 1fr;gap:14px;margin:26px 0 34px}
+.asset{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:16px 17px 15px;display:flex;flex-direction:column}
+.asset .lab{font-family:var(--mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-3);margin-bottom:8px}
+.metric .num{
+  font-size:clamp(3.1rem,8.4vw,4.9rem);line-height:.92;font-weight:800;letter-spacing:-.045em;
+  color:var(--accent);
+}
+.metric .num small{font-size:.36em;font-weight:700;letter-spacing:-.01em;vertical-align:.55em;margin-left:.06em;color:var(--accent-mid)}
+.metric .ctx{font-size:12.5px;line-height:1.45;color:var(--ink-2);margin-top:9px}
+.metric .alt{
+  margin-top:auto;padding-top:9px;border-top:1px dashed var(--line);
+  font-family:var(--mono);font-size:11px;color:var(--ink-3);
+}
+.why p{margin:0;font-size:14.5px;line-height:1.5;color:var(--ink);letter-spacing:-.005em}
+.why .zh{margin-top:9px;font-size:12px;line-height:1.75;color:var(--ink-3);border-left:2px solid var(--accent-soft);padding-left:9px}
+.edge{background:var(--dark);border-color:var(--dark);color:#e9edf1}
+.edge .lab{color:#93a3b3}
+.edge .lab .warn{color:#e8b64c}
+.edge p{margin:0;font-size:14px;line-height:1.5;letter-spacing:-.005em;color:#f2f5f8}
+.edge .fine{margin-top:auto;padding-top:10px;border-top:1px solid #2b333d;font-size:11.5px;line-height:1.5;color:#8fa0b1}
+
+/* body grid */
+.body{display:grid;grid-template-columns:repeat(12,1fr);gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:20px 22px 22px}
+.card > h2{
+  margin:0 0 4px;font-size:11px;font-family:var(--mono);letter-spacing:.12em;
+  text-transform:uppercase;color:var(--accent);font-weight:700;
+}
+.card > h3{margin:0 0 12px;font-size:19px;letter-spacing:-.02em;font-weight:680;line-height:1.25}
+.span7{grid-column:span 7}
+.span5{grid-column:span 5}
+.span6{grid-column:span 6}
+.span12{grid-column:span 12}
+.body p{margin:0 0 10px;font-size:13.8px;line-height:1.62;color:var(--ink-2)}
+.body p:last-child{margin-bottom:0}
+.flow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 16px}
+.flow .step{
+  font-size:11.5px;line-height:1.3;background:var(--accent-soft);color:#123d68;
+  border-radius:4px;padding:6px 9px;font-weight:600;letter-spacing:-.005em;
+}
+.flow .step b{display:block;font-family:var(--mono);font-size:9.5px;letter-spacing:.08em;color:var(--accent-mid);font-weight:700;margin-bottom:2px}
+.flow .arw{color:var(--line);font-size:12px;font-weight:700}
+.body ul{margin:0 0 10px;padding-left:17px}
+.body li{font-size:13.6px;line-height:1.58;color:var(--ink-2);margin-bottom:5px}
+.body li b{color:var(--ink);font-weight:640}
+.mono{font-family:var(--mono);font-size:.88em;letter-spacing:-.01em;color:var(--ink)}
+
+/* tables */
+.tw{overflow-x:auto;margin:0 0 14px}
+table{width:100%;border-collapse:collapse;font-size:12.5px;min-width:0}
+.tw table{min-width:400px}
+caption{caption-side:top;text-align:left;font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-3);padding-bottom:6px}
+th{
+  text-align:right;font-weight:600;color:var(--ink-3);font-size:10.5px;
+  letter-spacing:.04em;text-transform:uppercase;padding:0 0 5px 8px;border-bottom:1px solid var(--line);
+}
+th:first-child{text-align:left;padding-left:0}
+td{padding:6px 0 6px 8px;text-align:right;border-bottom:1px solid var(--line-2);color:var(--ink-2);font-variant-numeric:tabular-nums}
+td:first-child{text-align:left;padding-left:0;color:var(--ink);font-weight:520}
+tr.anchor td{background:#f5f9fd}
+tr.anchor td:first-child{font-weight:700;color:var(--accent)}
+tr.ref td{color:var(--ink-3);font-style:italic}
+tr:last-child td{border-bottom:none}
+.note{font-size:11.5px;color:var(--ink-3);line-height:1.5}
+
+/* bars */
+.bars{margin:2px 0 16px}
+.bar{margin-bottom:11px}
+.bar .t{display:flex;justify-content:space-between;font-size:11.5px;color:var(--ink-2);margin-bottom:4px}
+.bar .t b{font-family:var(--mono);font-variant-numeric:tabular-nums;font-weight:600;color:var(--ink)}
+.bar .track{height:7px;background:#eef1f4;border-radius:2px;overflow:hidden}
+.bar .fill{height:100%;background:var(--accent);width:0;transition:width .9s cubic-bezier(.2,.7,.2,1);border-radius:2px}
+.bar .fill.muted{background:#9fb4c8}
+.kvstat{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 14px}
+.kvstat div{border:1px solid var(--line-2);border-radius:6px;padding:8px 10px}
+.kvstat .k{font-family:var(--mono);font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3)}
+.kvstat .v{font-size:17px;font-weight:720;letter-spacing:-.02em;color:var(--ink);margin-top:1px}
+.kvstat .v span{font-size:11px;font-weight:600;color:var(--ink-3);letter-spacing:0}
+
+/* strengths / limitations */
+.sl{display:flex;flex-direction:column}
+.sl.good{border-top:3px solid var(--accent)}
+.sl.bad{border-top:3px solid var(--dark)}
+.sl ul{margin:6px 0 0;padding-left:16px}
+.sl li{font-size:13px;line-height:1.55;margin-bottom:7px}
+.sl.bad li{color:var(--ink-2)}
+
+/* questions */
+.qs{display:grid;grid-template-columns:repeat(2,1fr);gap:0 26px;counter-reset:q}
+.qs p{counter-increment:q;position:relative;padding-left:26px;font-size:13px;line-height:1.55;margin:0 0 12px}
+.qs p::before{
+  content:counter(q);position:absolute;left:0;top:0;font-family:var(--mono);font-size:10px;
+  color:var(--accent);border:1px solid var(--accent-soft);background:var(--accent-soft);
+  width:17px;height:17px;border-radius:50%;display:grid;place-items:center;font-weight:700;
+}
+
+/* footer */
+.foot{
+  margin-top:26px;border-top:1px solid var(--line);padding-top:14px;
+  display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;
+  font-size:12px;color:var(--ink-3);
+}
+.foot a{font-weight:600}
+.foot .gen{font-family:var(--mono);font-size:10.5px;color:#98a1ab}
+
+@media (max-width:820px){
+  .assets{grid-template-columns:1fr}
+  .span7,.span5,.span6{grid-column:span 12}
+  .finding{max-width:none}
+  .underhero{grid-template-columns:1fr}
+  .stamp{text-align:left}
+  .qs{grid-template-columns:1fr}
+}
+@media (max-width:720px){
+  .body{grid-template-columns:1fr}
+  .span7,.span5,.span6,.span12{grid-column:1/-1}
+  .wrap{padding:66px 0 44px}
+  .card{padding:17px 16px 18px}
+}
+@media (prefers-reduced-motion:reduce){.bar .fill{transition:none}}
+</style>
+</head>
+<body>
+<a class="backnav" href="./index.html">↩ 今日汇总 Today&#39;s digest</a>
+<main class="wrap">
+
+  <header class="hero">
+    <div class="kicker">
+      <span>arXiv 2612.02283</span><span class="dot"></span>
+      <span>KV-cache compaction · tool calling</span><span class="dot"></span>
+      <span>2026-11-30</span>
+    </div>
+    <h1 class="finding">A low-weight reconstruction anchor keeps stage-2 training from erasing the skill: <em>65%</em> of tool-call fidelity survives 4× compaction.</h1>
+    <div class="underhero">
+      <a class="ptitle" href="https://arxiv.org/abs/2612.02283" target="_blank" rel="noopener">ANCHOR: Amortized KV-Cache Compaction for Procedural Skills</a>
+      <div class="authline"><b>Weixing Wang, Kexin Wang, Benjamin Bergner, Shayan Jawed, et al.</b> — 8 authors · Amazon / HPI Potsdam</div>
+      <div class="stamp">2026-11-30<br>cs.CL · cs.LG</div>
+      <div class="chips">
+        <span>kv-cache compaction</span><span>llm agents</span><span>tool calling</span>
+        <span>on-policy distillation</span><span>DomainBench</span>
+      </div>
+    </div>
+  </header>
+
+  <section class="assets" aria-label="Extracted key assets">
+    <div class="asset metric">
+      <div class="lab">Key metric</div>
+      <div class="num">65.1<small>%</small></div>
+      <div class="ctx">of the full-context Call-F1 headroom recovered at <b>4×</b> compaction (0.497 vs 0.762). Best prior compactor: 45.0%.</div>
+      <div class="alt">0.497 ANCHOR · 0.344 Cartridges · 0.242 SKIM · 0.072 Attention Matching</div>
+    </div>
+    <div class="asset why">
+      <div class="lab">Why this matters</div>
+      <p>A compacted skill prefix silently drops tool calls and mangles arguments. This paper locates that failure in training — not capacity — and cheaply repairs it.</p>
+      <p class="zh">压缩后的 KV 前缀会静默改变模型实际「看到」的技能，表现为漏调用与参数错误；根因在训练阶段的知识擦除。</p>
+    </div>
+    <div class="asset edge">
+      <div class="lab"><span class="warn">⚠</span> Critical edge</div>
+      <p>DomainBench&#39;s skills, tasks and gold answers come from the same model family as the training corpus, so the headline gap is measured in-distribution.</p>
+      <div class="fine">Also: no limitations section, no error bars, and µ is brittle (0.398 at µ=0.2 → 0.325 at 0.4 → 0.262 at 0.8).</div>
+    </div>
+  </section>
+
+  <div class="body">
+
+    <section class="card span7">
+      <h2>Methodology</h2>
+      <h3>A frozen LLM writes the cache; you only train the emitter</h3>
+      <div class="flow">
+        <div class="step"><b>1 ENCODE</b>frozen LLM reads skill once → H per layer</div>
+        <div class="arw">→</div>
+        <div class="step"><b>2 POOL</b>m = ⌈L_c / r⌉ slots, softmax scorer</div>
+        <div class="arw">→</div>
+        <div class="step"><b>3 EMIT</b>zero-init per-layer affine head</div>
+        <div class="arw">→</div>
+        <div class="step"><b>4 ROUTE</b>base model&#39;s own K/V projections</div>
+      </div>
+      <p>A procedural skill — tool schemas plus invocation rules — is compressed into a KV prefix. Slot count scales with document length (<span class="mono">m = ⌈L_c/r⌉</span>), so it is not a fixed 768-token budget. Slots are softmax-weighted windowed averages of hidden states, then pushed through a zero-initialized affine head and the frozen model&#39;s own layer norm and K/V projections, so every key sits on the manifold attention expects. No positional encoding is added (NoPE beats RoPE: 0.398 vs 0.374).</p>
+      <p><b>Training is where the paper lives.</b> Stage 1: teacher-forced reconstruction of every document token. Stage 2: on-policy distillation — forward KL against a teacher reading the full skill, plus a gold pass, plus the anchor term <span class="mono">µ·L_anchor</span> with µ = 0.2.</p>
+      <ul>
+        <li><b>Single pass per unseen skill</b> — 138 ms amortized, versus 487 s of per-document gradient training for Cartridges.</li>
+        <li><b>Schema identifiers upweighted</b> by α = 3 in both stages, because tool names and argument keys are where fidelity is lost.</li>
+        <li><b>Training data:</b> 61k+ synthetic skill files, 640,833 task–answer pairs; evaluation families held out.</li>
+      </ul>
+    </section>
+
+    <section class="card span5">
+      <h2>Cost of compaction</h2>
+      <h3>102 MiB instead of 422 MiB, per skill</h3>
+      <div class="bars">
+        <div class="bar"><div class="t"><span>Full-context KV per skill</span><b>422.1 MiB</b></div><div class="track"><div class="fill muted" data-w="100"></div></div></div>
+        <div class="bar"><div class="t"><span>ANCHOR @ 4×</span><b>102.6 MiB</b></div><div class="track"><div class="fill" data-w="24.3"></div></div></div>
+        <div class="bar"><div class="t"><span>Decode speed / TTFT</span><b>matches full ctx</b></div><div class="track"><div class="fill" data-w="98"></div></div></div>
+        <div class="bar"><div class="t"><span>Emitter weights added</span><b>+0.88 GiB</b></div><div class="track"><div class="fill muted" data-w="52"></div></div></div>
+      </div>
+      <div class="kvstat">
+        <div><div class="k">build latency</div><div class="v">138 <span>ms / skill</span></div></div>
+        <div><div class="k">per-document baseline</div><div class="v">487 <span>s / skill</span></div></div>
+      </div>
+      <p class="note">Caveat the paper does not spell out: on Gemma-4 the compacted cache reaches only 7 of 42 layers, so “4×” is not a system-level 4× on that backbone — and the MiB figure is quoted without stating which backbone it came from.</p>
+    </section>
+
+    <section class="card span12">
+      <h2>Results</h2>
+      <h3>Best compactor on both backbones — and the only one that never falls below “no document”</h3>
+      <div class="tw">
+        <table>
+          <caption>DomainBench Call-F1 at 4× compression · 716 tasks, 100 skills</caption>
+          <thead><tr><th>Method</th><th>Qwen3-4B</th><th>Recovery</th><th>Gemma-4-E4B</th><th>Recovery</th></tr></thead>
+          <tbody>
+            <tr class="ref"><td>Full context (upper bound)</td><td>0.762</td><td>100%</td><td>0.827 †</td><td>100%</td></tr>
+            <tr class="anchor"><td>ANCHOR</td><td>0.497</td><td>65.1%</td><td>0.487</td><td>58.9%</td></tr>
+            <tr><td>Cartridges</td><td>0.344</td><td>45.0%</td><td>—</td><td>18.3%</td></tr>
+            <tr><td>SKIM</td><td>0.242</td><td>31.6%</td><td>0.311</td><td>37.5%</td></tr>
+            <tr><td>Still</td><td>0.125</td><td>16.3%</td><td>—</td><td>—</td></tr>
+            <tr><td>Attention Matching</td><td>0.072</td><td>9.3%</td><td>—</td><td>—</td></tr>
+            <tr class="ref"><td>No skill (floor)</td><td>0.001</td><td>—</td><td>—</td><td>—</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">† 0.827 derived from the reported 58.9% recovery, not printed as such; Cartridges/Gemma raw Call-F1 is likewise not printed, only its 18.3% recovery. Baseline ranking inverts across backbones (Cartridges 45.0% → 18.3%); ANCHOR is the only method best on both.</p>
+      <div class="tw">
+        <table>
+          <caption>Where fidelity is lost — three nested grades, Qwen3-4B full context = 0.944 / 0.805 / 0.763</caption>
+          <thead><tr><th>Method</th><th>Tool-F1</th><th>Schema-F1</th><th>Call-F1</th></tr></thead>
+          <tbody>
+            <tr class="anchor"><td>ANCHOR</td><td>0.613</td><td>0.531</td><td>0.497</td></tr>
+            <tr><td>Cartridges</td><td>0.410</td><td>0.366</td><td>0.344</td></tr>
+            <tr><td>SKIM</td><td>0.433</td><td>0.263</td><td>0.242</td></tr>
+            <tr><td>Attention Matching</td><td>0.164</td><td>0.101</td><td>0.072</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>The gap widens at the value level — exactly where procedural skills carry their content, and where a silently wrong tool call does real damage. Multi-call tasks are harder than single-call for every method (ANCHOR 0.464 vs 0.518).</p>
+      <div class="tw">
+        <table>
+          <caption>Ablation (Table 5) — the anchor is essentially the whole result</caption>
+          <thead><tr><th>Training objective</th><th>Call-F1</th><th>vs. previous row</th></tr></thead>
+          <tbody>
+            <tr><td>L_KD only</td><td>0.034</td><td>—</td></tr>
+            <tr><td>L_KD + anchor</td><td>0.147</td><td>4.3×</td></tr>
+            <tr><td>L_KD + L_gold</td><td>0.254</td><td>—</td></tr>
+            <tr class="anchor"><td>L_KD + L_gold + anchor (full)</td><td>0.398</td><td>+0.144</td></tr>
+            <tr><td>Cold-start stage 2, no stage-1 init</td><td>0.311</td><td>—</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Independent checks hold the ranking: an order- and dependency-aware protocol (0.301 vs 0.103 for the next best), third-party LLM judges including gpt-oss-120b (0.41–0.49 completion vs ≤0.24), and a schema-only prompt baseline that reaches 0.329 — below ANCHOR, so procedural prose carries information schemas do not.</p>
+      <p class="note">Honest negatives, reported by the authors: at r = 8 Call-F1 falls to 0.325 (42.5%) and fixed-budget SKIM becomes comparable; SWE-Skills-Bench is a total loss where the full skill itself adds only +0.007, and ANCHOR merely has the smallest regression (−0.049); LongBench v2 it is second, not first (0.337 vs Cartridges 0.351).</p>
+    </section>
+
+    <section class="card span6 sl good">
+      <h2>Strengths</h2>
+      <h3>One clean ablation carries the claim</h3>
+      <ul>
+        <li>Same stage-1 checkpoint, three arms differing only in loss terms — and an L2-norm anti-drift arm that underperforms, ruling out “any regularizer would do.”</li>
+        <li>DomainBench attacks a real measurement gap: existing agentic benchmarks leave 0.007–0.056 of base-vs-full-context headroom, so no one can attribute a compacted prefix&#39;s behaviour. This one opens 0.762.</li>
+        <li>Every architectural choice is validated, not asserted: hidden-state pooling vs K/V (0.398 vs 0.315), NoPE vs RoPE, forward vs reverse KL (0.398 vs 0.000).</li>
+        <li>Unusually honest negatives for the genre — the SWE-Skills loss, the r = 8 degradation, the admission that without the anchor it is SKIM-level.</li>
+      </ul>
+    </section>
+
+    <section class="card span6 sl bad">
+      <h2>Limitations</h2>
+      <h3>In-distribution evidence, on two ~4B backbones</h3>
+      <ul>
+        <li>Primary benchmark is synthetic and shares a generator family with the training corpus; generalization rests on SOP-Bench (7 domains), MedCalc and APIBench.</li>
+        <li>SOP-Bench result (0.307) exceeds the full-context reference (0.270) — an anomaly more consistent with noise over 7 macro-averaged domains, and never discussed.</li>
+        <li>Baselines were swept once, then reported on both backbones; the Cartridges collapse (45.0% → 18.3%) may be missing per-backbone tuning, inflating the margin.</li>
+        <li>The emitter does not transfer across base models — retrain per backbone — and adds 0.88 GiB at 4B scale.</li>
+        <li>Single-turn grading only: multi-turn loops, tool-result feedback, and interaction with paged-attention prefix reuse are out of scope.</li>
+      </ul>
+    </section>
+
+    <section class="card span12">
+      <h2>Questions for further exploration</h2>
+      <h3>What would turn a local observation into a training rule</h3>
+      <div class="qs">
+        <p>Does the anchoring effect generalize beyond KV compaction — to soft-token compression, gist tokens, or LoRA skill internalization with the same preservation-then-tune schedule?</p>
+        <p>What is the effective system-level compression on Gemma-4, where only 7 of 42 layers receive the compacted cache, and how much survives inside a real paged-attention stack?</p>
+        <p>Why does ANCHOR beat the full-context reference on SOP-Bench? Noise, or does a de-noised prefix genuinely suppress distractor instructions? A per-domain, repeated-sampling breakdown would settle it.</p>
+        <p>Can the anchor be cheapened — reconstructing only the schema-identifier spans already upweighted at α = 3 — while keeping the anti-forgetting effect and cutting stage-2 cost?</p>
+        <p>Does the 0.565 reached by appending verbatim schemas to ANCHOR&#39;s prefix argue for a hybrid: exact-match content stays literal, only procedural prose is compacted?</p>
+        <p>How does the emitter extrapolate to skills much longer than any seen in training, where m = ⌈L_c/r⌉ scales by construction but the scorer does not?</p>
+      </div>
+    </section>
+
+  </div>
+
+  <div class="foot">
+    <a href="./2612.02283.md">↗ Markdown source</a>
+    <span class="gen">assets extracted from source markdown · not browser-verified</span>
+  </div>
+
+</main>
+<script>
+(function(){
+  var fills = document.querySelectorAll(".bar .fill");
+  function show(el){ el.style.width = el.getAttribute("data-w") + "%"; }
+  if (!("IntersectionObserver" in window)) {
+    for (var i = 0; i < fills.length; i++) { show(fills[i]); }
+    return;
+  }
+  var io = new IntersectionObserver(function(entries){
+    entries.forEach(function(e){
+      if (e.isIntersecting) { show(e.target); io.unobserve(e.target); }
+    });
+  }, { threshold: 0.4 });
+  for (var j = 0; j < fills.length; j++) { io.observe(fills[j]); }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ASHE — stage-owned elastic averaging on 32 mixed GPUs</title>
+<style>
+  :root {
+    --accent: #1f5fd0;
+    --accent-soft: #e8eefb;
+    --accent-line: #c3d3f2;
+    --ink: #14161a;
+    --ink-2: #3d424b;
+    --ink-3: #6a707b;
+    --paper: #f6f5f2;
+    --card: #fffefc;
+    --rule: #e2e0da;
+    --dark: #16202e;
+    --radius: 4px;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+      "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    line-height: 1.55;
+    font-size: 16px;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .wrap { width: min(95vw, 1100px); margin: 0 auto; }
+
+  /* ---- fixed digest nav ---- */
+  .digest {
+    position: fixed; top: 12px; left: 12px; z-index: 50;
+    background: var(--card); border: 1px solid var(--rule);
+    border-radius: 999px; padding: 6px 13px 6px 11px;
+    font-size: 12.5px; font-weight: 600; letter-spacing: .01em;
+    color: var(--ink-2); box-shadow: 0 1px 0 rgba(20,22,26,.04);
+  }
+  .digest:hover { color: var(--accent); border-color: var(--accent-line); text-decoration: none; }
+
+  /* ---- hero ---- */
+  .hero { padding: 62px 0 22px; }
+  .kicker {
+    display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11.5px; letter-spacing: .12em; text-transform: uppercase;
+    color: var(--ink-3); margin-bottom: 18px;
+  }
+  .kicker .id { color: var(--accent); font-weight: 700; }
+  .finding {
+    margin: 0 0 22px;
+    font-size: clamp(30px, 5.3vw, 60px);
+    line-height: 1.06;
+    letter-spacing: -0.022em;
+    font-weight: 700;
+    max-width: 19ch;
+    text-wrap: balance;
+  }
+  .finding em { font-style: normal; color: var(--accent); }
+  .papertitle {
+    display: block; font-size: 15.5px; font-weight: 600; line-height: 1.45;
+    color: var(--ink-2); max-width: 74ch; margin-bottom: 12px;
+    border-left: 2px solid var(--accent); padding-left: 11px;
+  }
+  .papertitle:hover { color: var(--accent); text-decoration: none; }
+  .byline {
+    display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px;
+    color: var(--ink-3); font-size: 12.8px; margin-bottom: 14px;
+  }
+  .byline .date { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    font-size: 11px; letter-spacing: .02em; padding: 3px 9px;
+    border: 1px solid var(--accent-line); border-radius: 999px;
+    color: var(--accent); background: var(--accent-soft);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  /* ---- asset row ---- */
+  .assets {
+    display: grid; gap: 14px;
+    grid-template-columns: 1.02fr 1fr 1fr;
+    margin: 8px 0 34px;
+    align-items: stretch;
+  }
+  .asset {
+    background: var(--card); border: 1px solid var(--rule);
+    border-radius: var(--radius); padding: 18px 18px 16px;
+    display: flex; flex-direction: column; min-height: 186px;
+  }
+  .alabel {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase;
+    color: var(--ink-3); margin-bottom: 10px;
+  }
+  .metric-num {
+    font-size: clamp(48px, 6.6vw, 74px); line-height: .92; font-weight: 700;
+    letter-spacing: -0.03em; color: var(--accent); margin: 0 0 8px;
+    font-variant-numeric: tabular-nums;
+  }
+  .metric-sub { font-size: 13px; color: var(--ink-2); line-height: 1.5; }
+  .metric-note {
+    margin-top: auto; padding-top: 10px; font-size: 11.5px; color: var(--ink-3);
+    border-top: 1px dashed var(--rule);
+  }
+  .why-text { font-size: 15.5px; line-height: 1.6; color: var(--ink); margin: 0; max-width: 30ch; }
+  .why-text strong { color: var(--accent); font-weight: 700; }
+
+  /* critical edge: contrasting dark card */
+  .asset.edge {
+    background: var(--dark); border-color: var(--dark); color: #eef2f8;
+    background-image: repeating-linear-gradient(45deg, transparent 0 7px, rgba(255,255,255,.045) 7px 8px);
+  }
+  .asset.edge .alabel { color: #9fb4d8; }
+  .asset.edge .edge-text { font-size: 14px; line-height: 1.6; margin: 0; color: #f4f7fc; }
+  .asset.edge .edge-text b { color: #fff; font-weight: 700; }
+  .asset.edge .metric-note { border-top-color: rgba(255,255,255,.18); color: #a9b8cf; }
+
+  /* ---- body grid ---- */
+  .grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 14px; padding-bottom: 40px; }
+  .card {
+    background: var(--card); border: 1px solid var(--rule);
+    border-radius: var(--radius); padding: 20px 22px 22px;
+  }
+  .card h2 {
+    margin: 0 0 4px; font-size: 12px; letter-spacing: .13em; text-transform: uppercase;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--accent);
+    font-weight: 700;
+  }
+  .card h3 { margin: 14px 0 6px; font-size: 14px; letter-spacing: -.01em; color: var(--ink); }
+  .card p { margin: 0 0 10px; font-size: 13.6px; line-height: 1.65; color: var(--ink-2); }
+  .card ul { margin: 6px 0 0; padding-left: 17px; }
+  .card li { font-size: 13.4px; line-height: 1.6; color: var(--ink-2); margin-bottom: 6px; }
+  .card li b, .card p b { color: var(--ink); }
+  .card .zh { line-height: 1.85; }
+
+  .span-5 { grid-column: span 5; }
+  .span-7 { grid-column: span 7; }
+  .span-6 { grid-column: span 6; }
+  .span-12 { grid-column: span 12; }
+
+  /* flow sketch */
+  .flow {
+    display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+    margin: 12px 0 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10.8px;
+  }
+  .step {
+    border: 1px solid var(--accent-line); background: var(--accent-soft);
+    color: var(--accent); padding: 4px 8px; border-radius: 3px; font-weight: 600;
+  }
+  .arrow { color: var(--ink-3); }
+
+  /* bar chart */
+  .chart { margin: 14px 0 6px; }
+  .mrow { margin-bottom: 13px; }
+  .mrow-head {
+    display: flex; justify-content: space-between; align-items: baseline;
+    font-size: 12px; color: var(--ink-2); margin-bottom: 5px;
+  }
+  .mrow-head span:last-child {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--ink-3);
+  }
+  .bars { display: grid; gap: 3px; }
+  .bar { display: grid; grid-template-columns: 96px 1fr 62px; align-items: center; gap: 8px; }
+  .bar .bn { font-size: 10.5px; color: var(--ink-3); text-align: right; }
+  .bar .track { background: #ecebe6; height: 9px; border-radius: 2px; overflow: hidden; }
+  .bar .fill { height: 100%; background: #b9c3d2; border-radius: 2px; }
+  .bar.own .fill { background: var(--accent); }
+  .bar .bv {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px;
+    color: var(--ink-2); font-variant-numeric: tabular-nums;
+  }
+  .bar.own .bn, .bar.own .bv { color: var(--accent); font-weight: 700; }
+
+  /* coverage dots */
+  .coverage { margin-top: 6px; }
+  .covrow { display: flex; align-items: center; gap: 10px; margin-bottom: 7px; }
+  .covlabel { font-size: 11px; color: var(--ink-3); width: 104px; flex: none; }
+  .dots { display: flex; gap: 3px; flex-wrap: wrap; }
+  .dot { width: 9px; height: 9px; border-radius: 2px; background: var(--accent); }
+  .dot.off { background: transparent; border: 1px solid #c9c7c0; }
+  .covval { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--ink-2); }
+
+  /* table */
+  table { width: 100%; border-collapse: collapse; margin: 10px 0 4px; font-size: 12.6px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--rule); }
+  th {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px;
+    letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); font-weight: 600;
+    border-bottom: 1px solid #d6d4cd;
+  }
+  td.num { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
+  td.hi { color: var(--accent); font-weight: 700; }
+  tbody tr:last-child td { border-bottom: none; }
+
+  /* strengths / limits side by side */
+  .panel-a { border-top: 3px solid var(--accent); }
+  .panel-b { border-top: 3px solid #b0453a; }
+  .panel-b h2 { color: #b0453a; }
+  .panel-b li::marker { color: #b0453a; }
+
+  .qgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 26px; }
+  .qgrid ol { margin: 4px 0 0; padding-left: 18px; }
+  .qgrid li { font-size: 12.8px; color: var(--ink-2); line-height: 1.55; margin-bottom: 7px; }
+
+  footer {
+    border-top: 1px solid var(--rule); padding: 16px 0 46px;
+    display: flex; flex-wrap: wrap; gap: 10px 20px; justify-content: space-between;
+    font-size: 12.2px; color: var(--ink-3);
+  }
+  footer a { font-weight: 600; }
+  .honest { font-size: 11.5px; color: var(--ink-3); margin-top: 10px; font-style: italic; }
+
+  /* reveal (JS-gated so no-JS stays visible) */
+  .js .reveal { opacity: 0; transform: translateY(8px); transition: opacity .45s ease, transform .45s ease; }
+  .js .reveal.in { opacity: 1; transform: none; }
+  @media (prefers-reduced-motion: reduce) {
+    .js .reveal { opacity: 1; transform: none; transition: none; }
+  }
+
+  @media (max-width: 1000px) {
+    .assets { grid-template-columns: 1fr 1fr; }
+    .asset.edge { grid-column: span 2; min-height: 0; }
+    .span-5, .span-7, .span-6 { grid-column: span 12; }
+  }
+  @media (max-width: 720px) {
+    body { font-size: 15px; }
+    .hero { padding-top: 54px; }
+    .assets { grid-template-columns: 1fr; }
+    .asset.edge { grid-column: span 1; }
+    .asset { min-height: 0; }
+    .qgrid { grid-template-columns: 1fr; }
+    .bar { grid-template-columns: 74px 1fr 54px; }
+    .finding { max-width: none; }
+    .covlabel { width: 84px; }
+  }
+</style>
+</head>
+<body>
+<a class="digest" href="./index.html">↩ Today's digest</a>
+
+<div class="wrap">
+
+  <!-- ============ HERO: the key finding IS the page ============ -->
+  <header class="hero">
+    <div class="kicker">
+      <span class="id">arXiv 2612.00764</span>
+      <span>systems · distributed training</span>
+      <span>ETRI · Ajou · MangoBoost</span>
+    </div>
+
+    <h1 class="finding">Average at the <em>stage</em>, not the replica — and 32 mismatched GPUs train as one job.</h1>
+
+    <a class="papertitle" href="https://arxiv.org/abs/2612.00764" target="_blank" rel="noopener">
+      ASHE: Asynchronous Stage-owned Heterogeneous Elastic-averaging for Pipeline-Parallel Training
+    </a>
+
+    <div class="byline">
+      <span>Hamin Jung, Sookwang Lee, Shinyoung Ahn, Seoyoung Jeong, et al.</span>
+      <span class="date">2026-11-30</span>
+    </div>
+
+    <div class="chips">
+      <span class="chip">heterogeneous-gpu-clusters</span>
+      <span class="chip">pipeline-parallelism</span>
+      <span class="chip">asynchronous-training</span>
+      <span class="chip">elastic-averaging</span>
+    </div>
+  </header>
+
+  <!-- ============ ASSET ROW ============ -->
+  <section class="assets" aria-label="Extracted assets">
+
+    <article class="asset">
+      <div class="alabel">Key metric · throughput</div>
+      <div class="metric-num">1.9&times;</div>
+      <p class="metric-sub">peak speedup over the strongest baseline (Zorse): 1060 vs 566 TFLOPS on Llama-3.2-3B at matched global batch.</p>
+      <div class="metric-note">Range across 1B–13B: 1.5–1.9&times;. The paper's larger 2.3–6.9&times; figures compare against a Megatron-LM run using only 24 of 32 GPUs.</div>
+    </article>
+
+    <article class="asset">
+      <div class="alabel">Why this matters</div>
+      <p class="why-text">An incrementally assembled, mixed-generation cluster can train <strong>one job on every GPU it owns</strong> — instead of stranding its oldest generation idle.</p>
+      <div class="metric-note">Capacity argument, not a benchmark trick: 100% vs 75% of the same hardware.</div>
+    </article>
+
+    <article class="asset edge">
+      <div class="alabel">Critical edge</div>
+      <p class="edge-text">The headline token gap rests on <b>“adapted AsyncMesh, not an untouched build”</b> — the 7B baseline was patched down by the authors themselves, so part of the lead is self-made.</p>
+      <div class="metric-note">From Critical Assessment §Rigor-problems (1); see also the IID-only 1/N<sub>c</sub> weighting.</div>
+    </article>
+
+  </section>
+
+  <!-- ============ BODY GRID ============ -->
+  <main class="grid">
+
+    <!-- methodology -->
+    <section class="card span-5 reveal">
+      <h2>Methodology</h2>
+      <p><b>The move.</b> EDDIS's elastic averaging assumed every worker holds a complete, identically shaped replica — false once mixed precision puts 13B Adam state on a 24 GB card. ASHE drops the averaging unit down to the <b>pipeline-stage component</b> a rank actually owns.</p>
+
+      <div class="flow">
+        <span class="step">local fwd/bwd</span><span class="arrow">→</span>
+        <span class="step">optimizer step</span><span class="arrow">→</span>
+        <span class="step">Δ = (w<sup>opt</sup>−w̄)/N<sub>c</sub></span><span class="arrow">→</span>
+        <span class="step">RDMA push</span><span class="arrow">→</span>
+        <span class="step">pull slice</span>
+      </div>
+
+      <ul>
+        <li><b>Components.</b> Two stages are co-located when some rank owns both; union that relation over every declared placement and take connected components. That yields the unique finest partition valid for <i>all</i> groups — computed once at startup, no protocol.</li>
+        <li><b>Declarative placements.</b> A validated map (host, group, owned stages, local batch, NIC) lets an 8-GPU, one-stage-per-rank group coexist with a 4-GPU group packing four stages each, in one job.</li>
+        <li><b>SMB layout.</b> One store object per component, sliced in logical-stage order, so a rank only touches its own offset/length (1.3–2.2 GB single-stage, 7.9 GB packed-four) instead of allocating the whole component and OOMing.</li>
+        <li><b>No barrier.</b> A background GWU thread overlaps the exchange with the next pipeline step; the only wait is a local buffer-reuse dependency. PyTorch 2.8 / CUDA 12.9 / NCCL 2.27.3, MPI confined to bootstrap.</li>
+      </ul>
+      <p class="zh" style="margin-top:10px">同步单元从「整模型副本」下沉到「流水线 stage 分量」，组间彻底去 barrier —— 等待被消除，而不是被搬移。</p>
+    </section>
+
+    <!-- results -->
+    <section class="card span-7 reveal">
+      <h2>Results</h2>
+
+      <div class="coverage">
+        <div class="covrow">
+          <span class="covlabel">ASHE</span>
+          <div class="dots" id="dots-ashe"></div>
+          <span class="covval">32/32</span>
+        </div>
+        <div class="covrow">
+          <span class="covlabel">Megatron-LM</span>
+          <div class="dots" id="dots-mega"></div>
+          <span class="covval">24/32</span>
+        </div>
+      </div>
+      <p style="font-size:12.6px;color:var(--ink-3);margin-top:4px">Full-cluster placement. Megatron's node-aligned optimum strands all eight RTX 3090s: the four-GPU nodes force a data-parallel degree of four.</p>
+
+      <h3>Throughput at matched global batch (TFLOPS)</h3>
+      <div class="chart">
+        <div class="mrow">
+          <div class="mrow-head"><span>Llama-3.2-1B</span><span>1.5&times; vs Zorse</span></div>
+          <div class="bars">
+            <div class="bar own"><span class="bn">ASHE</span><span class="track"><span class="fill" style="width:100%"></span></span><span class="bv">635</span></div>
+            <div class="bar"><span class="bn">Zorse·spectral</span><span class="track"><span class="fill" style="width:64.7%"></span></span><span class="bv">411</span></div>
+            <div class="bar"><span class="bn">METIS</span><span class="track"><span class="fill" style="width:43.5%"></span></span><span class="bv">276</span></div>
+            <div class="bar"><span class="bn">Megatron-LM</span><span class="track"><span class="fill" style="width:14.6%"></span></span><span class="bv">93</span></div>
+          </div>
+        </div>
+        <div class="mrow">
+          <div class="mrow-head"><span>Llama-3.2-3B</span><span>1.9&times; vs Zorse</span></div>
+          <div class="bars">
+            <div class="bar own"><span class="bn">ASHE</span><span class="track"><span class="fill" style="width:100%"></span></span><span class="bv">1060</span></div>
+            <div class="bar"><span class="bn">Zorse·spectral</span><span class="track"><span class="fill" style="width:53.4%"></span></span><span class="bv">566</span></div>
+            <div class="bar"><span class="bn">METIS</span><span class="track"><span class="fill" style="width:53.1%"></span></span><span class="bv">563</span></div>
+            <div class="bar"><span class="bn">Megatron-LM</span><span class="track"><span class="fill" style="width:17.9%"></span></span><span class="bv">190</span></div>
+          </div>
+        </div>
+        <div class="mrow">
+          <div class="mrow-head"><span>Llama-2-7B</span><span>1.5&times; vs Zorse</span></div>
+          <div class="bars">
+            <div class="bar own"><span class="bn">ASHE</span><span class="track"><span class="fill" style="width:100%"></span></span><span class="bv">1176</span></div>
+            <div class="bar"><span class="bn">Zorse·spectral</span><span class="track"><span class="fill" style="width:65%"></span></span><span class="bv">764</span></div>
+            <div class="bar"><span class="bn">METIS</span><span class="track"><span class="fill" style="width:37.7%"></span></span><span class="bv">443</span></div>
+            <div class="bar"><span class="bn">Megatron-LM</span><span class="track"><span class="fill" style="width:24.1%"></span></span><span class="bv">283</span></div>
+          </div>
+        </div>
+        <div class="mrow">
+          <div class="mrow-head"><span>Llama-2-13B</span><span>1.6&times; vs Zorse</span></div>
+          <div class="bars">
+            <div class="bar own"><span class="bn">ASHE</span><span class="track"><span class="fill" style="width:100%"></span></span><span class="bv">691</span></div>
+            <div class="bar"><span class="bn">Zorse·spectral</span><span class="track"><span class="fill" style="width:61.9%"></span></span><span class="bv">428</span></div>
+            <div class="bar"><span class="bn">METIS</span><span class="track"><span class="fill" style="width:50.9%"></span></span><span class="bv">352</span></div>
+            <div class="bar"><span class="bn">Megatron-LM</span><span class="track"><span class="fill" style="width:43.4%"></span></span><span class="bv">300</span></div>
+          </div>
+        </div>
+      </div>
+      <p style="font-size:11.6px;color:var(--ink-3)">Bars normalized to ASHE within each model. Baseline run-to-run CV 1.4–4.2%, below the smallest reported gap.</p>
+
+      <h3>Barrier ablation — one ASHE deployment, only the barrier toggled</h3>
+      <table>
+        <thead>
+          <tr><th>Model</th><th>Balanced batches</th><th>Uniform batch</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Llama-3.2-1B</td><td class="num hi">+8.7%</td><td class="num hi">+44.8%</td></tr>
+          <tr><td>Llama-3.2-3B</td><td class="num hi">+0.9%</td><td class="num hi">+22.0%</td></tr>
+          <tr><td>Llama-2-7B</td><td class="num hi">+7.3%</td><td class="num hi">+14.0%</td></tr>
+          <tr><td>Llama-2-13B</td><td class="num hi">+28.5%</td><td class="num hi">+27.8%</td></tr>
+        </tbody>
+      </table>
+      <p style="font-size:12.4px;margin-top:6px">A synchronous plan's efficiency is bounded by the balance it can engineer — under a uniform batch the barrier alone costs up to 44.8%.</p>
+
+      <h3>Wall-clock training progress · 3.5-hour budget, FineWeb</h3>
+      <table>
+        <thead>
+          <tr><th>System</th><th>1B final loss</th><th>Tokens in budget</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>ASHE</td><td class="num hi">3.23</td><td class="num hi">2.20B</td></tr>
+          <tr><td>DeMo</td><td class="num">3.58</td><td class="num">1.05B</td></tr>
+          <tr><td>DiLoCo</td><td class="num">— (OOM at 3B)</td><td class="num">0.71B</td></tr>
+          <tr><td>AsyncMesh</td><td class="num">— (7B ends 6.17)</td><td class="num">0.22B</td></tr>
+        </tbody>
+      </table>
+      <p style="font-size:12.4px;margin-top:6px">Stated plainly by the authors: <b>the win is volume, not per-token efficiency.</b> Per token, both DeMo and AsyncMesh descend faster.</p>
+      <div class="honest">All figures transcribed from the source summary; nothing added or interpolated.</div>
+    </section>
+
+    <!-- strengths -->
+    <section class="card span-6 panel-a reveal">
+      <h2>Strengths</h2>
+      <ul>
+        <li><b>Principled, not heuristic.</b> The stage component is provably the finest partition compatible with every declared placement, so one shared partition serves all groups.</li>
+        <li><b>Expressibility demonstrated, not asserted.</b> 32/32 GPU coverage against Megatron-LM's 24/32 on real four-generation hardware.</li>
+        <li><b>Clean separation.</b> The ablation turns "async helps" into a measured marginal cost (+0.9–44.8%).</li>
+        <li><b>An easy-to-miss trap solved.</b> Component-scoped, stage-indexed slices stop a packed rank from allocating the whole component.</li>
+        <li><b>Unusual honesty</b> about the sample-efficiency tradeoff and about baselines that failed to configure.</li>
+        <li><b>Monotonic scaling</b> at all four group additions and every model size — 6.3&times; to 9.9&times; from 16→32 GPUs.</li>
+      </ul>
+    </section>
+
+    <!-- limitations -->
+    <section class="card span-6 panel-b reveal">
+      <h2>Limitations</h2>
+      <ul>
+        <li><b>IID-only weighting.</b> Contributions carry 1/N<sub>c</sub> regardless of batch size; grouping is by update rate, not sample count, and non-IID shards are out of scope — the regime where async groups would be expected to diverge.</li>
+        <li><b>No ρ ablation.</b> The elastic moving rate is fixed at 1e-3; sensitivity is listed as future work, so the most consequential EASGD hyperparameter is untested.</li>
+        <li><b>Placement quality is exogenous.</b> Components merge wherever stage boundaries disagree — worst case into one whole-model component — and a good placement map must come from a planner ASHE does not provide.</li>
+        <li><b>No dynamic membership.</b> Nodes cannot join or leave mid-run; the "incrementally assembled cluster" story holds between jobs only.</li>
+        <li><b>Scale ceiling unexamined.</b> 13B, 32 GPUs, seq len 256 — no evidence at 70B+ or hundreds of GPUs.</li>
+        <li><b>Weak reproducibility.</b> Built on the in-house SoftMemoryBox RDMA store; no artifact or placement maps released.</li>
+        <li><b>Loss curves are not strictly comparable</b> across systems: ASHE's is a batch-weighted average of four groups' losses.</li>
+      </ul>
+    </section>
+
+    <!-- questions -->
+    <section class="card span-12 reveal">
+      <h2>Questions for Further Exploration</h2>
+      <div class="qgrid">
+        <ol>
+          <li>How sensitive is final loss to ρ — is there a stable range, or does asynchronous aggregation diverge at larger ρ as in some EASGD settings?</li>
+          <li>As stage boundaries disagree more often, does the component partition collapse toward a single whole-model component — and at what scale does the advantage disappear?</li>
+          <li>Why weight by update rate rather than sample count, and what breaks first under non-IID shards?</li>
+          <li>What does the design do at 70B+, where per-step batch is small and pipeline occupancy is low?</li>
+        </ol>
+        <ol start="5">
+          <li>Could the stage-component partition be recomputed online to admit elastic membership changes without a job restart?</li>
+          <li>What is the actual per-step communication volume versus the Zorse partitioners — how much of the margin is bandwidth rather than coordination?</li>
+          <li>Would the +44.8% uniform-batch ablation survive a genuinely skewed workload, where batch sizes are dictated by memory rather than by assignment?</li>
+        </ol>
+      </div>
+    </section>
+
+  </main>
+
+  <footer>
+    <span>ASHE · ETRI / Ajou University / MangoBoost · 7 authors · 32-GPU four-generation testbed</span>
+    <a href="./2612.00764.md">↗ Markdown source</a>
+  </footer>
+</div>
+
+<script>
+  document.documentElement.classList.add('js');
+
+  // --- GPU coverage dot matrix (static data, no template literals) ---
+  function paintDots(target, used, total) {
+    var host = document.getElementById(target);
+    if (!host) return;
+    for (var i = 0; i < total; i++) {
+      var d = document.createElement('span');
+      d.className = i < used ? 'dot' : 'dot off';
+      d.setAttribute('title', i < used ? 'GPU ' + (i + 1) + ': placed' : 'GPU ' + (i + 1) + ': idle');
+      host.appendChild(d);
+    }
+  }
+  paintDots('dots-ashe', 32, 32);
+  paintDots('dots-mega', 24, 32);
+
+  // --- gentle reveal, respects reduced motion ---
+  var cards = document.querySelectorAll('.reveal');
+  if ('IntersectionObserver' in window) {
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) {
+        if (e.isIntersecting) {
+          e.target.classList.add('in');
+          io.unobserve(e.target);
+        }
+      });
+    }, { rootMargin: '0px 0px -8% 0px', threshold: 0.08 });
+    cards.forEach(function (c) { io.observe(c); });
+  } else {
+    cards.forEach(function (c) { c.classList.add('in'); });
+  }
+</script>
+</body>
+</html>

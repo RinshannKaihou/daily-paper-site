@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Muon can fail silently on small blocks — dashboard</title>
+<style>
+  :root{
+    --paper:#f7f6f3;
+    --card:#ffffff;
+    --ink:#16181c;
+    --ink-soft:#3c4049;
+    --muted:#626771;
+    --line:#e4e2da;
+    --accent:#1f4bb8;
+    --accent-ink:#16337d;
+    --accent-wash:#eef1fb;
+    --dark:#191a1e;
+    --dark-ink:#f2f0ea;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",system-ui,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    margin:0;
+    background:var(--paper);
+    color:var(--ink);
+    font-family:var(--sans);
+    font-size:16px;
+    line-height:1.55;
+    font-variant-numeric:tabular-nums;
+    -webkit-font-smoothing:antialiased;
+  }
+  a{color:var(--accent-ink);text-decoration:none}
+  a:hover{text-decoration:underline;text-underline-offset:2px}
+
+  /* ---------- chrome ---------- */
+  #progress{
+    position:fixed;top:0;left:0;height:2px;width:0;
+    background:var(--accent);z-index:60;transition:width .08s linear;
+  }
+  .backlink{
+    position:fixed;top:0;left:0;z-index:50;
+    display:inline-flex;align-items:center;gap:.4rem;
+    padding:.62rem 1rem .62rem 1.05rem;
+    font-size:.78rem;letter-spacing:.02em;
+    color:var(--ink-soft);
+    background:rgba(247,246,243,.92);
+    backdrop-filter:saturate(1.2) blur(4px);
+    border-right:1px solid var(--line);
+    border-bottom:1px solid var(--line);
+    border-radius:0 0 8px 0;
+  }
+  .backlink:hover{color:var(--accent-ink);text-decoration:none;background:#fff}
+
+  .wrap{
+    width:min(95vw,1100px);
+    margin:0 auto;
+    padding:3.4rem 0 4rem;
+  }
+
+  /* ---------- hero ---------- */
+  .kicker{
+    display:flex;flex-wrap:wrap;align-items:center;gap:.55rem;
+    font-size:.7rem;letter-spacing:.13em;text-transform:uppercase;
+    color:var(--accent-ink);font-weight:600;
+    margin-bottom:.9rem;
+  }
+  .kicker .dot{width:5px;height:5px;background:var(--accent);border-radius:50%;display:inline-block}
+  .kicker .id{font-family:var(--mono);letter-spacing:.06em;color:var(--muted)}
+
+  h1.claim{
+    margin:0 0 1.05rem;
+    font-size:clamp(1.85rem,4.55vw,3.3rem);
+    line-height:1.07;
+    letter-spacing:-.022em;
+    font-weight:700;
+    max-width:22ch;
+  }
+  h1.claim em{font-style:normal;color:var(--accent-ink);box-shadow:inset 0 -.14em 0 var(--accent-wash)}
+
+  .title-line{
+    display:flex;flex-wrap:wrap;align-items:baseline;gap:.55rem .85rem;
+    border-top:1px solid var(--line);
+    padding-top:.8rem;
+    font-size:.9rem;
+  }
+  .title-line .ptitle{font-weight:600;font-size:0.95rem;color:var(--ink)}
+  .title-line .ptitle::after{content:" ↗";color:var(--accent);font-weight:500}
+  .meta{color:var(--muted);font-size:.84rem}
+  .sep{color:#c3c0b6}
+
+  .chips{display:flex;flex-wrap:wrap;gap:.35rem;margin-top:.7rem}
+  .chip{
+    font-size:.7rem;letter-spacing:.015em;
+    padding:.2rem .5rem;border-radius:3px;
+    border:1px solid #d9d6cc;color:var(--ink-soft);
+    background:#fbfaf7;
+  }
+  .chip.hot{border-color:#c7d1ee;background:var(--accent-wash);color:var(--accent-ink)}
+
+  .zh{
+    margin:.95rem 0 0;
+    font-size:.92rem;line-height:1.8;color:var(--ink-soft);
+    max-width:60ch;
+    padding-left:.75rem;border-left:2px solid var(--accent-wash);
+  }
+  .zh b{color:var(--ink);font-weight:600}
+
+  /* ---------- asset row ---------- */
+  .assets{
+    display:grid;
+    grid-template-columns:1.05fr 1fr 1.18fr;
+    gap:.85rem;
+    margin-top:1.6rem;
+  }
+  .card{
+    background:var(--card);
+    border:1px solid var(--line);
+    border-radius:6px;
+    padding:1.05rem 1.1rem 1.15rem;
+  }
+  .clabel{
+    font-size:.63rem;letter-spacing:.15em;text-transform:uppercase;
+    font-weight:700;color:var(--muted);margin:0 0 .55rem;
+  }
+
+  .metric-num{
+    font-size:clamp(2.5rem,6.2vw,3.5rem);
+    line-height:.92;font-weight:700;letter-spacing:-.045em;
+    color:var(--accent);
+  }
+  .metric-num small{font-size:.36em;font-weight:600;letter-spacing:-.01em;color:var(--ink-soft);margin-left:.15em}
+  .metric-txt{margin:.55rem 0 0;font-size:.86rem;line-height:1.45;color:var(--ink-soft)}
+  .metric-sub{
+    margin:.62rem 0 0;padding-top:.55rem;border-top:1px dashed #ddd9cd;
+    font-size:.76rem;color:var(--muted);line-height:1.5;
+  }
+  .metric-sub strong{color:var(--ink);font-weight:600}
+
+  .why p{margin:0;font-size:.95rem;line-height:1.6;color:var(--ink);font-weight:500}
+  .why .tail{margin-top:.6rem;font-size:.76rem;color:var(--muted);font-weight:400}
+
+  .edge{
+    background:var(--dark);border-color:var(--dark);color:var(--dark-ink);
+    border-top:3px solid var(--accent);
+  }
+  .edge .clabel{color:#9db1e8}
+  .edge p{margin:0;font-size:.92rem;line-height:1.58;font-weight:500}
+  .edge .tail{
+    margin-top:.6rem;font-size:.75rem;color:#a9a69c;font-weight:400;line-height:1.5;
+  }
+
+  /* ---------- body grid ---------- */
+  .grid{
+    display:grid;grid-template-columns:repeat(12,1fr);
+    gap:.85rem;margin-top:.85rem;
+  }
+  .span7{grid-column:span 7}
+  .span5{grid-column:span 5}
+  .span6{grid-column:span 6}
+  .span12{grid-column:span 12}
+
+  h2.sec{
+    margin:0 0 .75rem;font-size:.86rem;letter-spacing:.1em;text-transform:uppercase;
+    font-weight:700;color:var(--ink);
+    display:flex;align-items:baseline;gap:.6rem;
+  }
+  h2.sec span{font-size:.7rem;letter-spacing:.04em;text-transform:none;color:var(--muted);font-weight:500}
+
+  ul.tight{margin:0;padding-left:1.05rem}
+  ul.tight li{margin:.38rem 0;font-size:.88rem;line-height:1.5;color:var(--ink-soft)}
+  ul.tight li b,ul.tight li strong{color:var(--ink);font-weight:600}
+  ul.tight li::marker{color:var(--accent)}
+
+  .two-col{columns:2;column-gap:1.4rem}
+  @media (max-width:720px){.two-col{columns:1}}
+
+  /* mechanism flow */
+  ol.flow{list-style:none;margin:0;padding:0;counter-reset:step}
+  ol.flow li{
+    position:relative;
+    padding:.1rem 0 .85rem 2rem;
+    font-size:.855rem;line-height:1.48;color:var(--ink-soft);
+    counter-increment:step;
+  }
+  ol.flow li::before{
+    content:counter(step);
+    position:absolute;left:0;top:.05rem;
+    width:1.35rem;height:1.35rem;border-radius:50%;
+    display:grid;place-items:center;
+    font-size:.68rem;font-weight:700;font-family:var(--mono);
+    color:var(--accent-ink);background:var(--accent-wash);
+    border:1px solid #ccd6f2;
+  }
+  ol.flow li:not(:last-child)::after{
+    content:"";position:absolute;left:.66rem;top:1.5rem;bottom:.1rem;
+    width:1px;background:#dcd9ce;
+  }
+  ol.flow li b{color:var(--ink)}
+  ol.flow li .num{font-family:var(--mono);font-size:.8rem;color:var(--accent-ink);background:var(--accent-wash);padding:0 .25rem;border-radius:2px}
+
+  /* table */
+  .tbl-wrap{overflow-x:auto;margin:0 -.2rem}
+  table{
+    width:100%;border-collapse:collapse;font-size:.82rem;
+    min-width:430px;
+  }
+  thead th{
+    text-align:left;font-size:.63rem;letter-spacing:.1em;text-transform:uppercase;
+    color:var(--muted);font-weight:700;
+    padding:.35rem .55rem .45rem 0;border-bottom:1.5px solid var(--ink);
+  }
+  tbody td{
+    padding:.48rem .55rem .48rem 0;border-bottom:1px solid #ecebe4;
+    vertical-align:top;line-height:1.4;
+  }
+  tbody tr:last-child td{border-bottom:none}
+  tbody td:first-child{color:var(--ink);font-weight:500;width:38%}
+  td.num{font-family:var(--mono);font-size:.78rem;white-space:nowrap}
+  td.zero{color:var(--accent-ink);font-weight:700}
+  tr.fail td:first-child{box-shadow:inset 3px 0 0 #b8382f;padding-left:.5rem}
+  tr.fix td:first-child{box-shadow:inset 3px 0 0 var(--accent);padding-left:.5rem}
+  caption{caption-side:bottom;text-align:left;font-size:.72rem;color:var(--muted);padding-top:.6rem;line-height:1.45}
+
+  /* streak stats */
+  .stats{
+    display:grid;grid-template-columns:1fr 1fr;gap:.5rem .9rem;
+    margin-top:.9rem;padding-top:.85rem;border-top:1px solid var(--line);
+  }
+  .stat .v{font-family:var(--mono);font-size:.95rem;font-weight:700;color:var(--ink);letter-spacing:-.01em}
+  .stat .k{font-size:.7rem;color:var(--muted);line-height:1.4;margin-top:.1rem}
+
+  /* silent card */
+  .bigpair{display:grid;grid-template-columns:1fr 1fr;gap:.85rem}
+  .bigpair .b{border-left:2px solid var(--accent);padding-left:.7rem}
+  .bigpair .b .n{font-size:1.5rem;font-weight:700;letter-spacing:-.03em;line-height:1.05;color:var(--accent-ink)}
+  .bigpair .b .n i{font-style:normal;font-size:.5em;font-weight:600;color:var(--muted);margin-left:.1em}
+  .bigpair .b .d{font-size:.73rem;color:var(--muted);line-height:1.4;margin-top:.25rem}
+  .aside-note{
+    margin:.85rem 0 0;padding:.6rem .7rem;
+    background:#fbfaf7;border:1px dashed #ddd9cd;border-radius:4px;
+    font-size:.76rem;line-height:1.5;color:var(--ink-soft);
+  }
+  .aside-note b{color:var(--ink)}
+
+  /* strengths / limitations */
+  .panel-good,.panel-bad{border-radius:6px}
+  .panel-good h2.sec .tick{color:var(--accent)}
+  .panel-bad{border-color:#ded9cd;background:#fbf9f4}
+  .panel-bad h2.sec .mark{color:#b8382f}
+  .panel-bad ul.tight li::marker{color:#b8382f}
+
+  /* questions */
+  .qa{display:grid;grid-template-columns:1fr 1fr;gap:.45rem 1.6rem;list-style:none;margin:0;padding:0;counter-reset:q}
+  .qa li{
+    counter-increment:q;position:relative;padding-left:1.55rem;
+    font-size:.82rem;line-height:1.45;color:var(--ink-soft);
+  }
+  .qa li::before{
+    content:"Q" counter(q);
+    position:absolute;left:0;top:.1rem;
+    font-family:var(--mono);font-size:.66rem;font-weight:700;color:var(--accent);
+  }
+
+  footer{
+    margin-top:1.4rem;padding-top:.9rem;border-top:1px solid var(--line);
+    display:flex;flex-wrap:wrap;gap:.9rem 1.4rem;align-items:baseline;
+    font-size:.78rem;color:var(--muted);
+  }
+  footer a{color:var(--ink-soft);border-bottom:1px solid #d8d5ca}
+  footer a:hover{color:var(--accent-ink);border-color:var(--accent)}
+  footer .spacer{flex:1}
+  footer .note{font-size:.72rem;color:#8b8880}
+
+  @media (max-width:920px){
+    .assets{grid-template-columns:1fr 1fr}
+    .assets .edge{grid-column:span 2}
+    .span7,.span5{grid-column:span 12}
+    .span6{grid-column:span 12}
+  }
+  @media (max-width:720px){
+    .wrap{padding-top:3.1rem}
+    .assets{grid-template-columns:1fr}
+    .assets .edge{grid-column:span 1}
+    h1.claim{max-width:none}
+    .bigpair{grid-template-columns:1fr}
+    .qa{grid-template-columns:1fr}
+    .stats{grid-template-columns:1fr 1fr}
+    .backlink{font-size:.72rem;padding:.5rem .7rem}
+    footer{flex-direction:column;gap:.5rem}
+  }
+  @media print{
+    .backlink,#progress{display:none}
+    body{background:#fff}
+    .card{break-inside:avoid}
+  }
+</style>
+</head>
+<body>
+<div id="progress"></div>
+<a class="backlink" href="./index.html">↩ Today's digest</a>
+
+<main class="wrap">
+
+  <!-- ============ HERO ============ -->
+  <div class="kicker">
+    <span class="dot"></span>
+    <span>Optimizer numerics</span>
+    <span class="sep">/</span>
+    <span>bf16 training</span>
+    <span class="sep">/</span>
+    <span class="id">arXiv 2612.08388</span>
+  </div>
+
+  <h1 class="claim">Muon&rsquo;s bf16 orthogonalization diverges on small blocks &mdash; and <em>half the time nothing in the loss tells you.</em></h1>
+
+  <div class="title-line">
+    <a class="ptitle" href="https://arxiv.org/abs/2612.08388">Muon can fail silently on small blocks</a>
+    <span class="meta">Jinhua Wang, Leo Brunswic, Biswa Sengupta <span class="sep">·</span> J.P. Morgan LLM Suite</span>
+    <span class="meta">2026-12-04</span>
+  </div>
+
+  <div class="chips">
+    <span class="chip hot">per-head 128×768</span>
+    <span class="chip hot">64-wide experts</span>
+    <span class="chip">bf16 Polar Express</span>
+    <span class="chip">KDA 3:1 hybrid</span>
+    <span class="chip">94M / 226M params</span>
+    <span class="chip">Lean 4 proofs</span>
+  </div>
+
+  <p class="zh" lang="zh">一句话：权重涨到 <b>2.1×10²⁰</b>，某个头在静默中停止学习，而损失曲线、验证集和架构对比实验全都没有察觉。</p>
+
+  <!-- ============ ASSET ROW ============ -->
+  <section class="assets" aria-label="Extracted key assets">
+
+    <div class="card">
+      <p class="clabel">Key metric</p>
+      <div class="metric-num">6/8<small>pre-registered runs</small></div>
+      <p class="metric-txt">Unguarded per-head bf16 Muon produced a flagged block &mdash; and <b>3 of those 8 finished with an ordinary validation loss</b>.</p>
+      <p class="metric-sub"><strong>2.1×10²⁰</strong> largest surviving entry in a key projection of a run that looked healthy &middot; <strong>0</strong> events in 22 guarded runs (14.3 predicted)</p>
+    </div>
+
+    <div class="card why">
+      <p class="clabel">Why this matters</p>
+      <p>If you run Muon in reduced precision on per-head or per-expert blocks, or automate architecture search, this failure hides inside a normal loss curve.</p>
+      <p class="tail">Relevance: low-precision stability, Muon implementation detail, KDA / gated linear attention and MoE practice.</p>
+    </div>
+
+    <div class="card edge">
+      <p class="clabel">Critical edge</p>
+      <p>&ldquo;All query/key failures come from KDA hybrids &mdash; one architecture family, no pretrained KDA model to test &mdash; so the 6-of-8 rate cannot be extrapolated to Muon at scale.&rdquo;</p>
+      <p class="tail">The mechanism itself is also a chain of evidence, not closed theory: the orientation story is a hypothesis, and coherence did not predict overshoot across 8 pretrained models.</p>
+    </div>
+
+  </section>
+
+  <!-- ============ BODY GRID ============ -->
+  <div class="grid">
+
+    <!-- methodology -->
+    <section class="card span7">
+      <h2 class="sec">How it was built <span>12-layer decoder, 0.5B tokens, 1,907 steps</span></h2>
+      <ul class="tight">
+        <li><b>Model.</b> d = 768, six heads per query/key projection &rarr; each head block is 128×768; FineWeb-Edu, 0.5B tokens; a 2.4× variant at 226M non-embedding parameters. Muon (Nesterov 0.95, wd 0.1) on hidden matrices, AdamW elsewhere.</li>
+        <li><b>Optimizer under test.</b> Polar Express odd-quintic iteration, X<sub>k+1</sub> = a<sub>k</sub>X<sub>k</sub> + (b<sub>k</sub>A<sub>k</sub> + c<sub>k</sub>A<sub>k</sub><sup>T</sup>)X<sub>k</sub>, from X<sub>0</sub> = M/(1.01‖M‖<sub>F</sub>), first 8 of 10 steps, bf16 matrix products, <b>default 1% safety factor</b>.</li>
+        <li><b>Detection.</b> An event = a non-finite entry <i>or</i> any entry above 1.5; exact arithmetic provably never exceeds 1. A guard recomputes flagged blocks with an fp32 SVD; unguarded runs simply apply the corrupted update.</li>
+        <li><b>Five kinds of evidence.</b> 52 pre-registered runs with sha256-hashed prediction files; replays of saved momenta under bf16/fp16/fp32 with random rotations; 6,912 synthetic matrices; 102,512 real query/key/value/expert blocks from 9 pretrained models; Lean 4 proofs (196 modules, dual kernel check).</li>
+      </ul>
+    </section>
+
+    <!-- mechanism -->
+    <section class="card span5">
+      <h2 class="sec">Mechanism <span>edge-of-interval cancellation</span></h2>
+      <ol class="flow">
+        <li>Early Polar Express steps sit near the <b>upper edge</b> of their design intervals, where the odd quintic terms fight each other.</li>
+        <li>Three terms (a<sub>k</sub>σ, b<sub>k</sub>σ³, c<sub>k</sub>σ⁵) cancel <span class="num">≈25×</span> &mdash; condition number &kappa;<sub>k</sub> ≈ 25.</li>
+        <li>bf16&rsquo;s 0.4% unit roundoff is amplified to <b>≈10%</b>; the safety margin is only <b>1%</b>.</li>
+        <li>One overshoot: &sigma; = <span class="num">1.998</span> in bf16 versus the exact bound <span class="num">1.9661</span>.</li>
+        <li>By step 7 values exceed <span class="num">10³⁹</span>. KDA L2-normalizes queries and keys, so the blow-up never reaches the loss &mdash; gradients shrink as 1/c and the head <b>quietly freezes</b>.</li>
+      </ol>
+    </section>
+
+    <!-- results -->
+    <section class="card span7">
+      <h2 class="sec">Results <span>which arms fail, which actually fix it</span></h2>
+      <div class="tbl-wrap">
+        <table>
+          <thead>
+            <tr><th scope="col">Arm</th><th scope="col">Flagged blocks</th><th scope="col">Read</th></tr>
+          </thead>
+          <tbody>
+            <tr class="fail"><td>Unguarded per-head bf16 (11 seeds)</td><td class="num">9 flagged / 6 diverged</td><td>fails often</td></tr>
+            <tr class="fail"><td>Unguarded, pre-registered (8 seeds)</td><td class="num">6 failed / 3 silent</td><td>half are invisible</td></tr>
+            <tr class="fix"><td>fp16 iteration</td><td class="num zero">0</td><td>true fix, +0.008 nats</td></tr>
+            <tr class="fix"><td>2% / 5% safety margin</td><td class="num zero">0</td><td>true fix, +0.009 nats</td></tr>
+            <tr class="fix"><td>full-matrix Muon</td><td class="num zero">0</td><td>heads only; experts still separate</td></tr>
+            <tr><td>Newton&ndash;Schulz quintic</td><td class="num zero">0</td><td>incidental: &rho; = 1.21, not a margin test</td></tr>
+            <tr><td>Experts stacked into one matrix</td><td class="num">5 vs 9 flagged</td><td>p = 0.21 &mdash; a different optimizer, no measurable gain</td></tr>
+          </tbody>
+          <caption>All zero rows belong to a pooled 22-run set, where the unguarded rate predicts 14.3 events. fp32 iteration uses TF32 products on A100.</caption>
+        </table>
+      </div>
+      <div class="stats">
+        <div class="stat"><div class="v">0.55 / 1k steps</div><div class="k">flagged blocks in the 8 pre-registered unguarded runs (0.20–1.20)</div></div>
+        <div class="stat"><div class="v">4.29 vs 0 / 1k</div><div class="k">64-wide experts fail; 128- and 256-wide see zero in 1,400 steps each</div></div>
+        <div class="stat"><div class="v">3.6×</div><div class="k">higher per-step rate at 226M; all six unguarded runs diverged, median step 550</div></div>
+        <div class="stat"><div class="v">55/55 &middot; 0/5,600</div><div class="k">recorded failures reproduce as-is; random two-sided rotations never fail</div></div>
+        <div class="stat"><div class="v">0/4,700 &middot; 953/4,700</div><div class="k">rotate the 128-d head side vs the 768-d input side &mdash; orientation, not conditioning, decides</div></div>
+        <div class="stat"><div class="v">102,512 blocks</div><div class="k">pretrained weights and momenta: no failure, but the largest overshoot ate 77% of the margin</div></div>
+      </div>
+    </section>
+
+    <!-- silent corruption -->
+    <section class="card span5">
+      <h2 class="sec">The silent exhibit <span>why the loss is the wrong instrument</span></h2>
+      <div class="bigpair">
+        <div class="b">
+          <div class="n">0.0017<i>nats</i></div>
+          <div class="d">unguarded 3.2923 vs guarded 3.2940, on the run whose key block held entries up to 2.1×10²⁰</div>
+        </div>
+        <div class="b">
+          <div class="n">0.0017<i>&asymp; noise</i></div>
+          <div class="d">the entire downstream signal of a frozen head, in one training run</div>
+        </div>
+      </div>
+      <p class="aside-note"><b>Appendix A.1</b> found 1.2×10²³ and 7.6×10⁹ in final-weight scans of two other runs. <b>Detection is cheap:</b> 18.1 ms per optimizer step (0.73% of a training step), 32.5 ms (0.54%) with 128 experts of 64 units; one SVD recompute costs 34.6 ms, 3.5× the predicted 10 ms.</p>
+      <p class="aside-note"><b>The withdrawn conclusion.</b> A KDA variant was killed at step 95 because one key-projection head had diverged a step earlier. Rerun: 3.3266; guarded: 3.3280; bounded variant: 3.3287. The architecture was never the problem &mdash; and lowering the learning rate did not save it (all 3 new seeds diverged, p = 0.994).</p>
+    </section>
+
+    <!-- strengths -->
+    <section class="card span6 panel-good">
+      <h2 class="sec"><span class="tick">✓</span> Strengths</h2>
+      <ul class="tight">
+        <li><b>Actionable and cheap.</b> Logging flagged blocks costs 0.54–0.73% of a step, and the failure is invisible without it.</li>
+        <li><b>Real causal isolation.</b> The rotation stress test (0/5,600 vs 55/55) excludes conditioning as the explanation &mdash; a standard most numerics papers skip.</li>
+        <li><b>Process over leaderboards.</b> Hashed pre-registration, twelve published verdicts including four that failed, and a Lean 4 development that survived a second kernel check (nanoda).</li>
+        <li><b>Clean taxonomy of fixes.</b> True fix (precision, margin) vs partial fix (full-matrix, heads only) vs a different optimizer (stacked experts).</li>
+      </ul>
+    </section>
+
+    <!-- limitations -->
+    <section class="card span6 panel-bad">
+      <h2 class="sec"><span class="mark">!</span> Limitations</h2>
+      <ul class="tight">
+        <li><b>Scope.</b> Two sizes, one dataset, 0.5B tokens, 2–3 seeds per arm; query/key failures only in KDA hybrids, with no pretrained KDA model available.</li>
+        <li><b>Underpowered costs.</b> +0.008 / +0.009 nats are honestly labelled indistinguishable from zero &mdash; yet the checklist recommends exactly those settings.</li>
+        <li><b>&ldquo;fp32&rdquo; is not fp32.</b> The reference arm rounds matrix-product inputs to TF32, whose unit roundoff equals fp16.</li>
+        <li><b>Open mechanism.</b> Lean covers exact arithmetic only; the bridge to bf16 is a per-term rounding assumption, and coherence failed to predict overshoot (Spearman &minus;0.23 to +0.22).</li>
+        <li><b>Unexplained.</b> Why KDA momenta concentrate on a few head dimensions, and why only expert <i>output</i> blocks failed.</li>
+      </ul>
+    </section>
+
+    <!-- questions -->
+    <section class="card span12">
+      <h2 class="sec">Questions for further exploration</h2>
+      <ol class="qa">
+        <li>Does it reproduce at frontier scale on a genuinely trained KDA model, or does momentum concentration wash out at larger width?</li>
+        <li>What is the minimum safety margin that holds across block shapes &mdash; is 2% enough at 10× the width?</li>
+        <li>With no cheap a priori predictor, is per-run block logging the only practical guard?</li>
+        <li>Does the 0.008–0.009 nat gap survive with ten or more seeds, or vanish?</li>
+        <li>How many published architecture-search conclusions are misattributed numerical failures?</li>
+        <li>Why do expert <i>output</i> blocks fail while input blocks stay clean?</li>
+      </ol>
+    </section>
+
+  </div>
+
+  <footer>
+    <a href="./2612.08388.md">↗ Markdown source</a>
+    <a href="https://arxiv.org/abs/2612.08388">arXiv:2612.08388</a>
+    <span class="spacer"></span>
+    <span class="note">Dashboard distilled from the bilingual summary · generated, not browser-verified</span>
+  </footer>
+
+</main>
+
+<script>
+  (function () {
+    var bar = document.getElementById('progress');
+    var raf = false;
+    function paint() {
+      var h = document.documentElement;
+      var max = h.scrollHeight - h.clientHeight;
+      var p = max > 0 ? h.scrollTop / max : 0;
+      bar.style.width = (p * 100).toFixed(2) + '%';
+      raf = false;
+    }
+    function schedule() {
+      if (!raf) { raf = true; requestAnimationFrame(paint); }
+    }
+    window.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', schedule);
+    paint();
+
+    // keyboard: g then d -> back to the digest
+    var last = '';
+    document.addEventListener('keydown', function (e) {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      var t = e.key.toLowerCase();
+      if (last === 'g' && t === 'd') { window.location.href = './index.html'; }
+      last = t;
+    });
+  })();
+</script>
+</body>
+</html>

@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2612.01085 · Greedy Evaluation Noise (vLLM / Blackwell)</title>
+<style>
+  :root{
+    --ink:#14161a;
+    --ink-2:#4a5058;
+    --ink-3:#767d87;
+    --paper:#fbfaf7;
+    --card:#ffffff;
+    --rule:#ded9d0;
+    --rule-soft:#eae5dc;
+    --accent:#b45309;
+    --accent-soft:#fdf3e3;
+    --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0;
+    background:var(--paper);
+    color:var(--ink);
+    font-family:var(--sans);
+    font-size:16px;
+    line-height:1.62;
+    -webkit-font-smoothing:antialiased;
+  }
+  /* reading-progress hairline */
+  #prog{
+    position:fixed;top:0;left:0;height:2px;width:100%;
+    background:var(--accent);
+    transform:scaleX(0);transform-origin:0 50%;
+    z-index:40;
+  }
+  .back{
+    position:fixed;top:0;left:0;z-index:30;
+    display:inline-block;
+    padding:10px 14px 10px 12px;
+    background:var(--paper);
+    border-right:1px solid var(--rule-soft);
+    border-bottom:1px solid var(--rule-soft);
+    border-bottom-right-radius:8px;
+    font-size:.78rem;letter-spacing:.06em;text-transform:uppercase;
+    color:var(--ink-2);text-decoration:none;
+    font-weight:600;
+  }
+  .back:hover{color:var(--accent)}
+
+  .wrap{
+    width:min(95vw,1100px);
+    margin:0 auto;
+    padding:64px 0 72px;
+  }
+
+  /* ============ HERO ============ */
+  .hero{padding-bottom:26px}
+  .kicker{
+    margin:0 0 14px;
+    font-size:.72rem;font-weight:700;
+    letter-spacing:.14em;text-transform:uppercase;
+    color:var(--accent);
+  }
+  .finding{
+    margin:0;
+    font-size:clamp(1.85rem,4.9vw,3.35rem);
+    line-height:1.08;
+    letter-spacing:-.021em;
+    font-weight:800;
+    max-width:20em;
+    text-wrap:balance;
+  }
+  .finding .neg{color:var(--accent)}
+  .finding-zh{
+    margin:14px 0 0;
+    font-size:.95rem;
+    line-height:1.85;
+    color:var(--ink-2);
+    max-width:46em;
+  }
+  .source-title{
+    margin:16px 0 0;
+    font-size:.92rem;
+    line-height:1.5;
+    border-left:3px solid var(--rule);
+    padding-left:11px;
+    max-width:52em;
+  }
+  .source-title a{color:var(--ink-2);text-decoration:none;border-bottom:1px solid var(--rule)}
+  .source-title a:hover{color:var(--ink);border-bottom-color:var(--accent)}
+  .meta{
+    margin:14px 0 0;
+    display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;
+    font-size:.8rem;color:var(--ink-3);
+  }
+  .meta .lab{font-family:var(--mono);letter-spacing:.02em}
+  .chip{
+    display:inline-block;
+    padding:2px 8px;
+    border:1px solid var(--rule);
+    border-radius:99px;
+    font-size:.7rem;letter-spacing:.04em;
+    color:var(--ink-2);
+    background:#fff;
+  }
+  .chip.hot{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+
+  /* ============ ASSET ROW ============ */
+  .assets{
+    display:grid;
+    grid-template-columns:1.15fr 1fr 1.05fr;
+    gap:14px;
+    margin:8px 0 40px;
+  }
+  .card{
+    background:var(--card);
+    border:1px solid var(--rule);
+    border-radius:10px;
+    padding:18px 18px 20px;
+  }
+  .card .eyebrow{
+    display:flex;justify-content:space-between;align-items:baseline;gap:10px;
+    font-size:.66rem;font-weight:700;
+    letter-spacing:.13em;text-transform:uppercase;
+    color:var(--ink-3);
+    margin:0 0 10px;
+  }
+  .card .eyebrow .zh{letter-spacing:.08em;font-weight:600;color:var(--ink-3);text-transform:none;font-size:.68rem}
+
+  .metric{
+    background:var(--accent-soft);
+    border-color:#eccfa5;
+  }
+  .num{
+    font-family:var(--mono);
+    font-size:clamp(2.6rem,7.4vw,4.15rem);
+    font-weight:700;
+    line-height:.95;
+    letter-spacing:-.045em;
+    color:var(--accent);
+    display:block;
+    margin:0 0 6px;
+  }
+  .num .pct{font-size:.5em;letter-spacing:-.02em;margin-left:1px}
+  .metric .ctx{
+    margin:0;
+    font-size:.84rem;line-height:1.55;color:#5a3b12;
+  }
+  .metric .ctx b{color:#3d2607}
+  .metric .vs{
+    margin:12px 0 0;padding-top:10px;
+    border-top:1px solid #eccfa5;
+    font-size:.78rem;color:#6b4517;line-height:1.5;
+  }
+  .metric .vs code{font-family:var(--mono);font-size:.92em}
+
+  .why .body{margin:0;font-size:.92rem;line-height:1.62;color:var(--ink)}
+  .why .tail{margin:10px 0 0;font-size:.76rem;color:var(--ink-3);line-height:1.5}
+
+  .edge{
+    background:var(--ink);
+    border-color:var(--ink);
+    color:#f2ede4;
+  }
+  .edge .eyebrow{color:#a9a29a}
+  .edge .eyebrow .zh{color:#a9a29a}
+  .edge .body{margin:0;font-size:.93rem;line-height:1.6;color:#f7f2e9}
+  .edge .body b{color:#f0b46a;font-weight:700}
+  .edge .tag{
+    display:inline-block;margin:12px 0 0;
+    font-family:var(--mono);font-size:.68rem;
+    letter-spacing:.06em;text-transform:uppercase;
+    color:#8b857d;
+  }
+
+  /* ============ BODY GRID ============ */
+  .body{
+    display:grid;
+    grid-template-columns:1fr 1fr;
+    gap:14px;
+    align-items:start;
+  }
+  .panel{
+    background:var(--card);
+    border:1px solid var(--rule);
+    border-radius:10px;
+    padding:20px 22px 22px;
+  }
+  .panel h2{
+    margin:0 0 4px;
+    font-size:.98rem;
+    letter-spacing:.01em;
+    font-weight:800;
+  }
+  .panel h2 .zh{
+    font-weight:600;color:var(--ink-3);
+    font-size:.78rem;margin-left:8px;letter-spacing:.04em;
+  }
+  .panel .dek{
+    margin:0 0 14px;
+    font-size:.76rem;color:var(--ink-3);
+    border-bottom:1px solid var(--rule-soft);
+    padding-bottom:10px;
+  }
+  .col-span{grid-column:1 / -1}
+
+  .method p{margin:0 0 10px;font-size:.88rem;line-height:1.66;color:#262a30}
+  .method p:last-of-type{margin-bottom:0}
+  .method .study{
+    display:grid;grid-template-columns:78px 1fr;gap:12px;
+    padding:10px 0;
+    border-top:1px dashed var(--rule-soft);
+  }
+  .method .study:first-of-type{border-top:none;padding-top:0}
+  .method .study .id{
+    font-family:var(--mono);font-size:.7rem;font-weight:700;
+    letter-spacing:.05em;text-transform:uppercase;
+    color:var(--accent);
+    padding-top:2px;
+    line-height:1.4;
+  }
+  .method .study .id span{display:block;color:var(--ink-3);font-weight:500;text-transform:none;letter-spacing:0;font-size:.64rem;margin-top:2px}
+  .method .study .txt{font-size:.86rem;line-height:1.62;color:#262a30;margin:0}
+  .method .study .txt b{font-weight:700}
+  .fix{
+    margin-top:14px;padding:12px 14px;
+    background:#f5f2ec;
+    border:1px solid var(--rule-soft);
+    border-radius:8px;
+  }
+  .fix .t{
+    margin:0 0 8px;font-size:.68rem;font-weight:700;
+    letter-spacing:.1em;text-transform:uppercase;color:var(--ink-3);
+  }
+  .fix ol{margin:0;padding-left:18px;font-size:.8rem;line-height:1.6;color:#33383f}
+  .fix ol li{margin-bottom:3px}
+
+  /* chart */
+  .chart{margin:2px 0 18px}
+  .chart .axis{
+    display:flex;justify-content:space-between;
+    font-family:var(--mono);font-size:.63rem;color:var(--ink-3);
+    border-bottom:1px solid var(--rule-soft);
+    padding-bottom:4px;margin-bottom:12px;
+  }
+  .row{margin:0 0 12px}
+  .row .lbl{
+    display:flex;justify-content:space-between;gap:10px;
+    font-size:.76rem;color:var(--ink-2);margin-bottom:4px;
+  }
+  .row .lbl .v{font-family:var(--mono);font-weight:700;color:var(--ink);white-space:nowrap}
+  .track{height:9px;background:#f0ece5;border-radius:2px;overflow:hidden}
+  .fill{height:100%;background:var(--accent);border-radius:2px}
+  .fill.ghost{background:#c9b79a}
+  .fill.deep{background:#7c3d06}
+  .chart .note{margin:0;font-size:.7rem;color:var(--ink-3);line-height:1.5}
+
+  table{
+    width:100%;border-collapse:collapse;
+    font-size:.78rem;
+    margin:0 0 14px;
+  }
+  caption{
+    text-align:left;
+    font-size:.68rem;font-weight:700;letter-spacing:.1em;
+    text-transform:uppercase;color:var(--ink-3);
+    padding-bottom:6px;
+  }
+  th,td{
+    padding:7px 8px;
+    text-align:left;
+    border-bottom:1px solid var(--rule-soft);
+    vertical-align:top;
+  }
+  thead th{
+    font-size:.68rem;letter-spacing:.05em;text-transform:uppercase;
+    color:var(--ink-3);font-weight:700;
+    border-bottom:1.5px solid var(--rule);
+  }
+  tbody tr:hover{background:#faf8f4}
+  td.n,th.n{font-family:var(--mono);text-align:right;white-space:nowrap;font-size:.76rem}
+  td.hi{color:var(--accent);font-weight:700}
+  .dash{color:var(--ink-3)}
+
+  .bullets{margin:0;padding-left:17px;font-size:.83rem;line-height:1.62;color:#262a30}
+  .bullets li{margin-bottom:7px}
+  .bullets b{font-weight:700}
+  .bullets .num-inline{font-family:var(--mono);font-size:.92em;color:var(--accent);font-weight:700}
+
+  /* strengths / limitations side by side */
+  .split{
+    grid-column:1 / -1;
+    display:grid;grid-template-columns:1fr 1fr;gap:14px;
+  }
+  .panel.good{border-top:3px solid #4f7a52}
+  .panel.bad{border-top:3px solid #9a3f2f}
+  .panel.good h2 .mk{color:#4f7a52}
+  .panel.bad h2 .mk{color:#9a3f2f}
+  .mini{margin:0;padding-left:16px;font-size:.8rem;line-height:1.6;color:#262a30}
+  .mini li{margin-bottom:8px}
+  .mini li b{font-weight:700}
+
+  .questions .panel-inner{columns:2;column-gap:26px}
+  @media (max-width:720px){ .questions .panel-inner{columns:1} }
+  .q{
+    break-inside:avoid;
+    margin:0 0 12px;
+    padding-left:26px;position:relative;
+    font-size:.81rem;line-height:1.58;color:#262a30;
+  }
+  .q .qn{
+    position:absolute;left:0;top:0;
+    font-family:var(--mono);font-size:.68rem;font-weight:700;
+    color:var(--accent);
+  }
+
+  footer{
+    margin-top:26px;
+    display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between;align-items:center;
+    border-top:1px solid var(--rule);
+    padding-top:14px;
+    font-size:.78rem;color:var(--ink-3);
+  }
+  footer a{color:var(--ink-2);text-decoration:none;border-bottom:1px solid var(--rule);font-weight:600}
+  footer a:hover{color:var(--accent);border-bottom-color:var(--accent)}
+
+  /* ============ RESPONSIVE ============ */
+  @media (max-width:900px){
+    .assets{grid-template-columns:1fr 1fr}
+    .metric{grid-column:1 / -1}
+  }
+  @media (max-width:720px){
+    .wrap{width:92vw;padding-top:58px}
+    .assets{grid-template-columns:1fr}
+    .body{grid-template-columns:1fr}
+    .split{grid-template-columns:1fr}
+    .finding{font-size:clamp(1.7rem,7.6vw,2.3rem)}
+    .method .study{grid-template-columns:1fr;gap:4px}
+    .method .study .id span{display:inline;margin-left:6px}
+  }
+</style>
+</head>
+<body>
+<div id="prog" aria-hidden="true"></div>
+<a class="back" href="./index.html">↩ Today's digest</a>
+
+<main class="wrap">
+
+  <!-- ================= HERO ================= -->
+  <header class="hero">
+    <p class="kicker">Measurement methodology · vLLM · Blackwell</p>
+    <h1 class="finding">Greedy “temperature-0” evaluation is <span class="neg">not reproducible</span>: reordering requests flips as many graded answers as swapping GPUs.</h1>
+    <p class="finding-zh">同一模型、同一提示、温度 0 —— 换请求顺序、换编译缓存状态、换一张卡，翻掉的题目比例与换模型相当，而总分几乎不动。</p>
+
+    <p class="source-title"><a href="https://arxiv.org/abs/2612.01085">Where Greedy Evaluation Noise Comes From: Request Order, Compile Cache, Device, and Server State in vLLM on Blackwell GPUs</a></p>
+
+    <p class="meta">
+      <span>Stephen J. Ronan</span>
+      <span class="dash">·</span>
+      <span class="lab">2026-11-30</span>
+      <span class="dash">·</span>
+      <span class="lab">arXiv:2612.01085</span>
+      <span class="dash">·</span>
+      <span class="chip hot">nondeterminism</span>
+      <span class="chip">vllm</span>
+      <span class="chip">batch-invariance</span>
+      <span class="chip">eval reproducibility</span>
+      <span class="chip">Blackwell</span>
+    </p>
+  </header>
+
+  <!-- ================= ASSETS ================= -->
+  <section class="assets" aria-label="Extracted key assets">
+
+    <article class="card metric">
+      <p class="eyebrow"><span>Key metric</span><span class="zh">关键数字</span></p>
+      <span class="num">3.89<span class="pct">%</span></span>
+      <p class="ctx">of 2,244 graded items flip between two GPUs of the same run protocol (GB300 vs RTX PRO 6000; 95% CI 2.90–4.97).</p>
+      <p class="vs">Meanwhile benchmark accuracy moves <b>0.3 points</b> — <code>71.0 vs 71.3</code>. Item churn dwarfs the score gap.</p>
+    </article>
+
+    <article class="card why">
+      <p class="eyebrow"><span>Why this matters</span><span class="zh">为什么重要</span></p>
+      <p class="body">If you benchmark small LLMs, 1–3 point gaps between models sit inside default-serving noise — report a floor measured the way your readers will rerun it.</p>
+      <p class="tail">Practice for: anyone comparing 0.5–3B models, or comparing GPUs, on vLLM.</p>
+    </article>
+
+    <article class="card edge">
+      <p class="eyebrow"><span>Critical edge</span><span class="zh">关键质疑</span></p>
+      <p class="body">The practitioner question is left open: nothing here estimates <b>how often published comparisons would actually be reversed</b> by these sources.</p>
+      <p class="tag">Gap 1–3 pts ≈ noise · unanswered</p>
+    </article>
+
+  </section>
+
+  <!-- ================= BODY ================= -->
+  <section class="body">
+
+    <!-- METHODOLOGY -->
+    <article class="panel method">
+      <h2>Methodology <span class="zh">方法</span></h2>
+      <p class="dek">Two studies plus one serving-path screen. Everything on Qwen models served by vLLM on Blackwell silicon, greedy, thinking off, no speculative decoding.</p>
+
+      <div class="study">
+        <div class="id">Study A<span>exploratory</span></div>
+        <p class="txt"><b>Exploratory protocol validation.</b> Qwen3-1.7B behind vLLM's OpenAI-compatible HTTP server on a GB300; GSM8K / MATH-500 / MMLU-Pro / IFEval / LiveCodeBench dev splits. Compares runs by byte-equality and by <b>graded flip rate</b> — the share of items whose correct/incorrect verdict changes — item-aligned by id, with paired SE sqrt(d/n) and exact McNemar tests.</p>
+      </div>
+
+      <div class="study">
+        <div class="id">Study B<span>preregistered</span></div>
+        <p class="txt"><b>Preregistered decomposition.</b> Qwen3-4B-Instruct-2507, 2,244 items, budget 4,096, one pinned vLLM image digest on four devices (GB300, RTX PRO 6000, GB10, consumer RTX 5080). Per device: 5 fresh restarts (2 cold, 3 warm), a same-process double pass, and 2 seeded shuffles — 16 runs each, default kernels and <code>VLLM_BATCH_INVARIANT=1</code>. A scheduler-match check confirmed 374,226 identical prompt tokens per run.</p>
+      </div>
+
+      <div class="study">
+        <div class="id">Screen<span>§4.4</span></div>
+        <p class="txt"><b>Serving-path screen, one factor at a time.</b> Study A's path rebuilt on Study B's build, three fresh server containers per arm: reference at concurrency 96, prefix caching, offline engine, <b>concurrency 1</b>, budget 768, FP8 KV. Plus a minimal reproduction of an IFEval scorer bug (filed upstream as issue #4602).</p>
+      </div>
+
+      <div class="fix">
+        <p class="t">Pre-flight checklist the paper ships</p>
+        <ol>
+          <li>Count <code>finish_reason=length</code> before trusting any score.</li>
+          <li>Measure the floor from ≥3 fresh servers × ≥2 request orders, from the cache state readers will have.</li>
+          <li>Score fixed outputs twice, in different orders.</li>
+          <li>Measure cross-device rate if comparing GPUs; verify batch invariance per device.</li>
+        </ol>
+      </div>
+    </article>
+
+    <!-- RESULTS -->
+    <article class="panel">
+      <h2>Results <span class="zh">结果</span></h2>
+      <p class="dek">Graded flip rates on 2,244 items. Same model, same prompts, same build.</p>
+
+      <div class="chart" role="img" aria-label="Graded flip rate by condition, 0 to 7 percent scale">
+        <div class="axis"><span>0%</span><span>2%</span><span>4%</span><span>6%</span><span>7%</span></div>
+        <div class="row">
+          <div class="lbl"><span>Same device · same order (GB300 warm restart)</span><span class="v">0.013%</span></div>
+          <div class="track"><div class="fill ghost" style="width:0.19%"></div></div>
+        </div>
+        <div class="row">
+          <div class="lbl"><span>Across devices (GB300 vs RTX PRO 6000)</span><span class="v">3.89%</span></div>
+          <div class="track"><div class="fill" style="width:55.6%"></div></div>
+        </div>
+        <div class="row">
+          <div class="lbl"><span>Same device · shuffled request order (GB10)</span><span class="v">4.55%</span></div>
+          <div class="track"><div class="fill" style="width:65%"></div></div>
+        </div>
+        <div class="row" style="margin-bottom:4px">
+          <div class="lbl"><span>Fresh HTTP servers · concurrency 96</span><span class="v">4.7–6.1%</span></div>
+          <div class="track"><div class="fill deep" style="width:87%"></div></div>
+        </div>
+        <p class="note">Bar widths on a 0–7% scale (upper bound used for the ranged arm). The bottom three bars are not ordered by “severity” — the paper's point is that they are the <em>same order of magnitude</em>.</p>
+      </div>
+
+      <table>
+        <caption>Study B · warm-restart floor by device</caption>
+        <thead>
+          <tr><th>Device</th><th class="n">Warm restart</th><th class="n">Shuffled order</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>GB300 (DGX Station)</td><td class="n">0.013%</td><td class="n">3.66%</td></tr>
+          <tr><td>RTX PRO 6000 Max-Q</td><td class="n">0.00%</td><td class="n">3.92%</td></tr>
+          <tr><td>DGX Spark GB10</td><td class="n">0.00%</td><td class="n">4.55%</td></tr>
+          <tr><td>RTX 5080 (consumer, 16 GB)</td><td class="n hi">2.73%</td><td class="n">4.29%</td></tr>
+          <tr><td class="dash">Warm-run accuracy, all four</td><td class="n dash" colspan="2">70.5 – 71.3</td></tr>
+        </tbody>
+      </table>
+
+      <table>
+        <caption>Serving-path screen · Qwen3-1.7B on GB300</caption>
+        <thead>
+          <tr><th>Arm</th><th class="n">Floor</th><th class="n">Excess</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Reference HTTP @ concurrency 96</td><td class="n">4.7–6.1%</td><td class="n dash">—</td></tr>
+          <tr><td>Prefix caching on</td><td class="n">4.8–5.3%</td><td class="n">+0.4 [0.1, 0.7]</td></tr>
+          <tr><td>Offline engine, fixed caps</td><td class="n hi">0.00%</td><td class="n dash">—</td></tr>
+          <tr><td>HTTP @ <b>concurrency 1</b></td><td class="n hi">0.00%</td><td class="n dash">—</td></tr>
+          <tr><td>Budget 768 (vs 4,096)</td><td class="n">—</td><td class="n">+2.5 [1.8, 3.4]</td></tr>
+          <tr><td>FP8 KV cache</td><td class="n hi">7.8%</td><td class="n">+4.2 [3.2, 5.4]</td></tr>
+        </tbody>
+      </table>
+
+      <ul class="bullets">
+        <li><b>Batch invariance only buys parity within one kernel-table family.</b> Under <code>VLLM_BATCH_INVARIANT=1</code> the three sm12x devices go byte-identical on all 2,244 texts — but the GB300 differs on <span class="num-inline">1,643/2,244</span> cold-vs-warm texts. Preregistered H1b failed.</li>
+        <li><b>The noisiest stage is batch composition, not the process.</b> Concurrency 96 → 4.7–6.1% disagreement between fresh servers, ~62% of texts differing; concurrency 1 → <span class="num-inline">0/2,244</span>. HTTP itself is innocent.</li>
+        <li><b>Output budgets silently censor answers.</b> At 512 tokens, MMLU-Pro truncated <span class="num-inline">25.2%</span> of items (2.5% at 4K); a stratified split shows truncated and finished items move in opposite directions.</li>
+        <li><b>A scorer can change its own rubric.</b> Two runs with identical generations scored IFEval 69.6 and 69.3 — the vendored checker re-draws missing rubric arguments from Python's global random.</li>
+        <li><b>Rerun noise, not model progress.</b> Study A's same-process rerun reproduced 32.0% of MMLU-Pro outputs and flipped 8.3% of verdicts — 4–6× the closest prior floor.</li>
+      </ul>
+    </article>
+
+    <!-- STRENGTHS / LIMITATIONS -->
+    <div class="split">
+      <article class="panel good">
+        <h2><span class="mk">▲</span> Strengths <span class="zh">优点</span></h2>
+        <p class="dek">What the design earns.</p>
+        <ul class="mini">
+          <li><b>Preregistered, and it fails its own hypothesis.</b> H1b is reported as failed in the abstract, with the failing pairs enumerated, and amendments dated before the outputs they affect.</li>
+          <li><b>The right primary metric.</b> Verdict-level flips on item-aligned pairs are what decide whether a gap is real; the McNemar verdict (“71.6 → 73.2 is unremarkable rerun noise”) is directly usable.</li>
+          <li><b>One decisive control.</b> Concurrency 1 with three fresh servers, 0/2,244 texts differing, converts “serving is noisy” into “which requests share a forward pass is noisy”.</li>
+          <li><b>Honest truncation analysis.</b> Splitting items into truncated vs finished shows the headline gain is mostly recovered censored items.</li>
+          <li><b>A minutes-long checklist</b> and a filed upstream harness bug with a minimal reproduction.</li>
+        </ul>
+      </article>
+
+      <article class="panel bad">
+        <h2><span class="mk">▼</span> Limitations <span class="zh">局限</span></h2>
+        <p class="dek">What to discount before quoting it.</p>
+        <ul class="mini">
+          <li><b>n=1 and n=2 in the most interesting cells.</b> Cold-start floors rest on one cold-cold pair; the GB10's 4.74% same-process floor is a single pair — read it as “this happened once”, not a rate.</li>
+          <li><b>No kernel-level identification.</b> The GB300 story is inferred from engine source, not measured, and what selects an “output state” at startup is unidentified; preemption counts mark it only correlatively.</li>
+          <li><b>One engine, one GPU family, two models, dev splits.</b> Absolute scores are not leaderboard-comparable; the FP8 and budget arms probe only single settings.</li>
+          <li><b>Study A is exploratory and self-admittedly confounded</b> — one rerun pair, unlogged server argv and attention backend, one run per machine for the cross-chip claim.</li>
+          <li><b>Artifacts incomplete.</b> Stored generations are “on request” and Study B's outcome record is promised, so bit-level re-verification is not yet possible.</li>
+        </ul>
+      </article>
+    </div>
+
+    <!-- QUESTIONS -->
+    <article class="panel questions col-span">
+      <h2>Questions for Further Exploration <span class="zh">待探索</span></h2>
+      <p class="dek">The open edges the paper names itself.</p>
+      <div class="panel-inner">
+        <p class="q"><span class="qn">Q1</span>If a cold start is a <em>draw</em> from a distribution of kernel configurations, what is its support — and how many cold starts until a floor estimate is stable?</p>
+        <p class="q"><span class="qn">Q2</span>Does pinning the compile path (frozen cache, or compilation off) collapse device and order effects to zero on the GB300, or does sm10x table coverage stay binding?</p>
+        <p class="q"><span class="qn">Q3</span>What selects the “output state” at startup? A per-layer log of the chosen kernel configuration would settle the preemption-count circularity.</p>
+        <p class="q"><span class="qn">Q4</span>How do these flips compose with quantization and speculative decoding — is the FP8 KV effect (floor 5.5% → 7.8%) additive or multiplicative with batching?</p>
+        <p class="q"><span class="qn">Q5</span>Can graded-flip-aware reporting be made cheap — publishing a per-item verdict vector alongside the aggregate so third parties compute churn themselves?</p>
+        <p class="q"><span class="qn">Q6</span>Would concurrency 1 stay clean at moderate concurrency (4–8)? The curve between 0% at 1 and ~5% at 96 is entirely unmeasured.</p>
+      </div>
+    </article>
+
+  </section>
+
+  <footer>
+    <span>arXiv:2612.01085 · Stephen J. Ronan · 2026-11-30</span>
+    <span><a href="./2612.01085.md">↗ Markdown source</a> &nbsp;·&nbsp; <a href="./index.html">Today's digest</a></span>
+  </footer>
+
+</main>
+
+<script>
+(function(){
+  var bar = document.getElementById('prog');
+  if(!bar) return;
+  function update(){
+    var h = document.documentElement;
+    var top = window.pageYOffset || h.scrollTop || 0;
+    var max = (h.scrollHeight - h.clientHeight) || 1;
+    var ratio = top / max;
+    if(ratio < 0) ratio = 0;
+    if(ratio > 1) ratio = 1;
+    bar.style.transform = 'scaleX(' + ratio + ')';
+  }
+  window.addEventListener('scroll', update, { passive: true });
+  window.addEventListener('resize', update);
+  update();
+})();
+</script>
+</body>
+</html>

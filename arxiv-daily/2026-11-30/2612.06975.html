@@ -1,0 +1,690 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KV-cache limits for VLN · 2612.06975</title>
+<style>
+  :root{
+    --accent:#1a56c4;
+    --accent-soft:#eaf0fb;
+    --accent-line:#c3d4f2;
+    --ink:#14171a;
+    --ink-2:#3b434a;
+    --muted:#6d767e;
+    --paper:#f6f5f1;
+    --card:#ffffff;
+    --line:#e0e2e0;
+    --caution-bg:#efece4;
+    --serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,"Songti SC","Noto Serif CJK SC",serif;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+    --maxw:min(95vw,1100px);
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0;
+    background:var(--paper);
+    color:var(--ink);
+    font-family:var(--sans);
+    font-size:16px;
+    line-height:1.6;
+    -webkit-font-smoothing:antialiased;
+  }
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline;text-underline-offset:3px}
+
+  /* ---------- fixed nav ---------- */
+  #nav{
+    position:fixed;top:14px;left:14px;z-index:50;
+    display:flex;align-items:center;gap:0;
+    background:rgba(255,255,255,.94);
+    border:1px solid var(--line);
+    border-radius:999px;
+    box-shadow:0 1px 0 rgba(20,23,26,.04),0 6px 18px -14px rgba(20,23,26,.4);
+    overflow:hidden;
+    transition:box-shadow .2s ease,border-color .2s ease;
+  }
+  #nav.scrolled{border-color:var(--accent-line);box-shadow:0 8px 26px -18px rgba(26,86,196,.55)}
+  #nav a{
+    display:block;
+    padding:7px 15px 7px 13px;
+    font-size:.78rem;
+    font-weight:600;
+    letter-spacing:.01em;
+    color:var(--ink-2);
+  }
+  #nav a:hover{background:var(--accent-soft);color:var(--accent);text-decoration:none}
+  #progress{
+    position:absolute;left:0;bottom:0;height:2px;width:0%;
+    background:var(--accent);opacity:.85;
+  }
+
+  /* ---------- layout ---------- */
+  .wrap{width:var(--maxw);margin:0 auto;padding:0 0 4rem}
+  .hero{padding:6.2rem 0 1.4rem;border-bottom:1px solid var(--line)}
+
+  .eyebrow{
+    display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;
+    font-family:var(--mono);
+    font-size:.68rem;
+    letter-spacing:.14em;
+    text-transform:uppercase;
+    color:var(--muted);
+    margin:0 0 1.5rem;
+  }
+  .eyebrow .dot{width:5px;height:5px;border-radius:50%;background:var(--accent);flex:none}
+  .eyebrow .sep{opacity:.45}
+
+  .keyfinding{
+    font-family:var(--serif);
+    font-weight:600;
+    font-size:clamp(2.15rem,5.1vw,3.9rem);
+    line-height:1.1;
+    letter-spacing:-.022em;
+    margin:0 0 1.9rem;
+    max-width:19.5ch;
+    text-wrap:balance;
+  }
+  .keyfinding em{
+    font-style:normal;
+    color:var(--accent);
+    box-shadow:inset 0 -.16em 0 var(--accent-soft);
+  }
+
+  .titleline{
+    display:grid;
+    grid-template-columns:1fr auto;
+    gap:1.5rem 2rem;
+    align-items:end;
+    padding-bottom:.2rem;
+  }
+  .ptitle{
+    font-size:1.02rem;
+    font-weight:600;
+    line-height:1.45;
+    margin:0 0 .5rem;
+    max-width:56ch;
+  }
+  .ptitle a{color:var(--ink)}
+  .ptitle a:hover{color:var(--accent);text-decoration:none}
+  .ptitle .arrow{font-size:.8em;opacity:.5;margin-left:.25em}
+  .meta{
+    font-size:.79rem;
+    color:var(--muted);
+    line-height:1.7;
+    margin:0;
+  }
+  .meta b{color:var(--ink-2);font-weight:600}
+
+  .chips{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.85rem}
+  .chip{
+    font-family:var(--mono);
+    font-size:.66rem;
+    letter-spacing:.06em;
+    text-transform:uppercase;
+    color:var(--accent);
+    background:var(--accent-soft);
+    border:1px solid var(--accent-line);
+    border-radius:3px;
+    padding:.22rem .5rem;
+    white-space:nowrap;
+  }
+
+  /* ---------- asset row ---------- */
+  .assets{
+    display:grid;
+    grid-template-columns:1.15fr 1fr 1fr;
+    gap:14px;
+    padding:22px 0 8px;
+  }
+  .card{
+    background:var(--card);
+    border:1px solid var(--line);
+    border-radius:5px;
+  }
+  .asset{padding:1.15rem 1.25rem 1.25rem;display:flex;flex-direction:column}
+  .asset .label{
+    font-family:var(--mono);
+    font-size:.6rem;
+    letter-spacing:.15em;
+    text-transform:uppercase;
+    margin:0 0 auto;
+    display:flex;justify-content:space-between;gap:.5rem;
+    color:var(--muted);
+  }
+
+  .metric{
+    background:var(--accent);
+    border-color:var(--accent);
+    color:#fff;
+    position:relative;
+    overflow:hidden;
+  }
+  .metric .label{color:rgba(255,255,255,.66)}
+  .metric .num{
+    font-family:var(--serif);
+    font-weight:600;
+    font-size:clamp(3.6rem,8.2vw,5.6rem);
+    line-height:.92;
+    letter-spacing:-.045em;
+    margin:.6rem 0 .1rem;
+  }
+  .metric .num small{font-size:.34em;letter-spacing:-.01em;font-weight:500;vertical-align:.85em;margin-left:.1em}
+  .metric .ctx{
+    font-size:.845rem;
+    line-height:1.55;
+    color:rgba(255,255,255,.94);
+    margin:.55rem 0 0;
+    max-width:32ch;
+  }
+  .metric .ctx b{font-weight:700;color:#fff}
+  .metric .sub{
+    font-family:var(--mono);
+    font-size:.63rem;
+    letter-spacing:.05em;
+    color:rgba(255,255,255,.68);
+    margin-top:.85rem;
+    padding-top:.7rem;
+    border-top:1px solid rgba(255,255,255,.24);
+  }
+
+  .why .body{
+    font-family:var(--serif);
+    font-size:1.16rem;
+    line-height:1.48;
+    letter-spacing:-.01em;
+    color:var(--ink);
+    margin:.75rem 0 0;
+  }
+  .why .body strong{font-weight:600;box-shadow:inset 0 -.45em 0 var(--accent-soft)}
+
+  .edge{
+    background:var(--caution-bg);
+    border:1px solid #d9d3c4;
+    border-left:4px solid var(--ink);
+  }
+  .edge .label{color:#7a7364}
+  .edge .label .bang{
+    font-family:var(--sans);font-weight:700;letter-spacing:0;
+    background:var(--ink);color:var(--caution-bg);
+    width:16px;height:16px;border-radius:50%;
+    display:inline-flex;align-items:center;justify-content:center;
+    font-size:.62rem;
+  }
+  .edge .body{
+    font-size:.9rem;
+    line-height:1.62;
+    color:#26221b;
+    margin:.7rem 0 0;
+  }
+  .edge .body code{
+    font-family:var(--mono);font-size:.86em;
+    background:rgba(20,23,26,.07);
+    padding:.05em .3em;border-radius:2px;
+  }
+
+  /* ---------- body grid ---------- */
+  .grid{
+    display:grid;
+    grid-template-columns:repeat(6,1fr);
+    gap:14px;
+    margin-top:14px;
+  }
+  .span4{grid-column:span 4}
+  .span2{grid-column:span 2}
+  .span3{grid-column:span 3}
+  .span6{grid-column:span 6}
+
+  .panel{padding:1.3rem 1.45rem 1.5rem}
+  .ptitle-row{
+    display:flex;align-items:baseline;gap:.7rem;
+    margin:0 0 .95rem;
+    padding-bottom:.7rem;
+    border-bottom:1px solid var(--line);
+  }
+  .ptitle-row .no{
+    font-family:var(--mono);font-size:.66rem;color:var(--accent);
+    letter-spacing:.1em;flex:none;
+  }
+  .ptitle-row h2{
+    font-family:var(--sans);font-size:.78rem;font-weight:700;
+    letter-spacing:.13em;text-transform:uppercase;margin:0;
+    color:var(--ink-2);
+  }
+  .ptitle-row .zh{
+    font-family:var(--sans);font-size:.74rem;font-weight:400;
+    letter-spacing:.06em;color:var(--muted);text-transform:none;
+    margin-left:auto;white-space:nowrap;
+  }
+
+  /* methodology */
+  .setup{
+    font-size:.845rem;line-height:1.75;color:var(--ink-2);
+    margin:0 0 1.05rem;
+  }
+  .setup b{color:var(--ink);font-weight:650}
+  .flow{
+    display:grid;grid-template-columns:repeat(4,1fr);
+    gap:8px;margin:0 0 1.05rem;
+    counter-reset:step;
+  }
+  .step{
+    background:#fafaf8;
+    border:1px solid var(--line);
+    border-top:2px solid var(--accent);
+    border-radius:3px;
+    padding:.6rem .62rem .68rem;
+    position:relative;
+    counter-increment:step;
+  }
+  .step::before{
+    content:"0" counter(step);
+    font-family:var(--mono);font-size:.56rem;letter-spacing:.08em;
+    color:var(--accent);display:block;margin-bottom:.3rem;
+  }
+  .step p{
+    margin:0;font-size:.735rem;line-height:1.45;color:var(--ink-2);
+  }
+  .step p b{color:var(--ink);font-weight:650}
+  ul.tight{margin:0;padding:0;list-style:none}
+  ul.tight li{
+    position:relative;padding-left:.95rem;
+    font-size:.845rem;line-height:1.68;color:var(--ink-2);
+    margin-bottom:.5rem;
+  }
+  ul.tight li:last-child{margin-bottom:0}
+  ul.tight li::before{
+    content:"";position:absolute;left:0;top:.62em;
+    width:5px;height:5px;border-radius:1px;
+    background:var(--accent);opacity:.55;
+  }
+  ul.tight li b{color:var(--ink);font-weight:650}
+  .fml{
+    display:inline-block;font-family:var(--mono);font-size:.78em;
+    background:#f2f3f1;border:1px solid var(--line);
+    border-radius:2px;padding:.05em .3em;color:var(--ink);
+  }
+
+  /* results */
+  .strip{
+    display:grid;grid-template-columns:repeat(3,1fr);
+    gap:8px;margin:0 0 1.2rem;
+  }
+  .strip div{
+    border-left:2px solid var(--accent-line);
+    padding:.15rem 0 .15rem .7rem;
+  }
+  .strip .v{
+    font-family:var(--serif);font-size:1.32rem;font-weight:600;
+    line-height:1.1;letter-spacing:-.02em;display:block;
+  }
+  .strip .k{
+    font-family:var(--mono);font-size:.585rem;letter-spacing:.09em;
+    text-transform:uppercase;color:var(--muted);margin-top:.25rem;display:block;
+  }
+  .tblwrap{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:0 0 1.15rem}
+  table{
+    width:100%;border-collapse:collapse;
+    font-size:.78rem;min-width:430px;
+  }
+  caption{
+    text-align:left;font-family:var(--mono);font-size:.6rem;
+    letter-spacing:.1em;text-transform:uppercase;color:var(--muted);
+    padding-bottom:.4rem;
+  }
+  th,td{padding:.42rem .5rem;text-align:right;border-bottom:1px solid var(--line)}
+  th:first-child,td:first-child{text-align:left}
+  thead th{
+    font-family:var(--mono);font-size:.585rem;letter-spacing:.06em;
+    text-transform:uppercase;color:var(--muted);font-weight:600;
+    border-bottom:1.5px solid var(--ink);
+    white-space:nowrap;
+  }
+  tbody tr:hover{background:#fafbfd}
+  td.sr{font-variant-numeric:tabular-nums}
+  td.down{color:#8a5a12}
+  td.up{color:var(--accent);font-weight:650}
+  .ret{
+    font-weight:650;font-variant-numeric:tabular-nums;
+  }
+  .ret.top{background:var(--accent-soft);color:var(--accent)}
+  .arrow-cell{color:var(--muted);padding:0 .1rem;text-align:center}
+
+  .bars{margin:0 0 1.1rem}
+  .bar-row{
+    display:grid;grid-template-columns:9.5rem 1fr 3.4rem;
+    align-items:center;gap:.55rem;
+    margin-bottom:.34rem;font-size:.735rem;
+  }
+  .bar-row .n{color:var(--ink-2);line-height:1.3}
+  .bar-row .n em{font-style:normal;color:var(--muted);font-size:.92em}
+  .track{background:#eff0ee;height:9px;border-radius:1px;position:relative}
+  .fill{height:100%;background:var(--accent);border-radius:1px}
+  .fill.dim{background:var(--accent);opacity:.32}
+  .fill.ref{background:#8d949b}
+  .bar-row .v{
+    font-family:var(--mono);font-size:.68rem;color:var(--ink-2);
+    text-align:right;font-variant-numeric:tabular-nums;
+  }
+  .bar-note{
+    font-size:.71rem;color:var(--muted);line-height:1.5;
+    margin:.15rem 0 0;padding-left:9.5rem;
+  }
+  .bar-note b{color:var(--ink-2)}
+
+  /* strengths / limitations */
+  .twopanel{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .twopanel .panel{padding:1.2rem 1.3rem 1.35rem}
+  .pros{border-top:3px solid var(--accent)}
+  .cons{border-top:3px solid var(--ink)}
+  .pros ul.tight li::before{background:var(--accent);opacity:.85}
+  .cons ul.tight li::before{background:var(--ink);opacity:.6}
+  .pros ul.tight li,.cons ul.tight li{font-size:.81rem;line-height:1.62}
+
+  /* questions */
+  .qlist{
+    display:grid;grid-template-columns:1fr 1fr;gap:.55rem 1.6rem;
+    margin:0;padding:0;list-style:none;counter-reset:q;
+  }
+  .qlist li{
+    counter-increment:q;position:relative;
+    padding-left:1.6rem;font-size:.8rem;line-height:1.6;
+    color:var(--ink-2);
+  }
+  .qlist li::before{
+    content:counter(q);
+    position:absolute;left:0;top:.12rem;
+    font-family:var(--mono);font-size:.6rem;
+    width:1.15rem;height:1.15rem;border-radius:50%;
+    border:1px solid var(--accent-line);color:var(--accent);
+    display:flex;align-items:center;justify-content:center;
+  }
+  .qlist li b{color:var(--ink);font-weight:650}
+
+  /* footer */
+  .foot{
+    display:flex;flex-wrap:wrap;align-items:center;gap:.9rem 1.4rem;
+    margin-top:30px;padding-top:1.1rem;
+    border-top:1px solid var(--line);
+    font-size:.78rem;color:var(--muted);
+  }
+  .foot a{
+    display:inline-flex;align-items:center;gap:.35rem;
+    border:1px solid var(--line);background:var(--card);
+    border-radius:3px;padding:.32rem .6rem;
+    color:var(--ink-2);font-weight:600;
+  }
+  .foot a:hover{border-color:var(--accent-line);color:var(--accent);text-decoration:none}
+  .foot .note{margin-left:auto;font-family:var(--mono);font-size:.63rem;letter-spacing:.04em}
+
+  /* ---------- responsive ---------- */
+  @media (max-width:900px){
+    .assets{grid-template-columns:1fr 1fr}
+    .metric{grid-column:span 2}
+    .grid{grid-template-columns:repeat(2,1fr)}
+    .span4,.span2,.span3,.span6{grid-column:span 2}
+    .flow{grid-template-columns:1fr 1fr}
+    .titleline{grid-template-columns:1fr}
+  }
+  @media (max-width:720px){
+    body{font-size:15px;line-height:1.72}
+    .hero{padding-top:5.2rem}
+    .assets{grid-template-columns:1fr}
+    .metric{grid-column:span 1}
+    .grid{grid-template-columns:1fr}
+    .span4,.span2,.span3,.span6{grid-column:span 1}
+    .twopanel{grid-template-columns:1fr}
+    .qlist{grid-template-columns:1fr}
+    .strip{grid-template-columns:1fr;gap:.55rem}
+    .flow{grid-template-columns:1fr 1fr}
+    .keyfinding{max-width:none}
+    .bar-note{padding-left:0}
+    .bar-row{grid-template-columns:7.2rem 1fr 3rem}
+    .foot .note{margin-left:0;width:100%}
+    #nav{top:10px;left:10px}
+  }
+</style>
+</head>
+<body>
+
+<div id="nav">
+  <a href="./index.html">↩ Today's digest</a>
+  <span id="progress"></span>
+</div>
+
+<div class="wrap">
+
+  <!-- ================= HERO ================= -->
+  <header class="hero">
+    <p class="eyebrow">
+      <span class="dot"></span>
+      <span>KEY FINDING</span>
+      <span class="sep">/</span>
+      <span>核心发现</span>
+      <span class="sep">·</span>
+      <span>arXiv 2612.06975</span>
+      <span class="sep">·</span>
+      <span>2026-11-30</span>
+    </p>
+
+    <h1 class="keyfinding">
+      The entries worth keeping in a VLN agent's KV cache are <em>not</em> the ones that deserve high precision.
+    </h1>
+
+    <div class="titleline">
+      <div>
+        <p class="ptitle">
+          <a href="https://arxiv.org/abs/2612.06975">How Far Can We Compress? On the Limits of KV Caching for Vision-and-Language Navigation<span class="arrow">↗</span></a>
+        </p>
+        <p class="meta">
+          <b>Wenhan Jiang, Jiabao Wu, Linrui Xu, Lizheng Zu, et al.</b> — Shenzhen University, Central South University, HKU, SMU<br>
+          Method: <b>OpKV</b> · training-free · 18,372 closed-loop episodes across 3 VLN stacks
+        </p>
+        <div class="chips">
+          <span class="chip">KV-cache compression</span>
+          <span class="chip">Vision-and-language navigation</span>
+          <span class="chip">Mixed precision</span>
+          <span class="chip">Training-free</span>
+        </div>
+      </div>
+      <div></div>
+    </div>
+  </header>
+
+  <!-- ================= ASSET ROW ================= -->
+  <section class="assets" aria-label="Key assets">
+
+    <article class="card asset metric">
+      <p class="label"><span>KEY METRIC</span><span>核心指标</span></p>
+      <div class="num">18<small>×</small></div>
+      <p class="ctx"><b>visual KV compressed</b> — 98.82% mean task success retained, with no paired difference significant (McNemar p ≥ 0.13).</p>
+      <p class="sub">SR range 95.67%–101.97% · NaVid 143.7 → 7.96 MiB</p>
+    </article>
+
+    <article class="card asset why">
+      <p class="label"><span>WHY THIS MATTERS</span><span>为何重要</span></p>
+      <p class="body">Fits long visual history into a fixed GPU-memory budget for embodied VLM agents — and its <strong>keep-vs-precision</strong> diagnostic transfers to any hybrid compression scheme.</p>
+    </article>
+
+    <article class="card asset edge">
+      <p class="label"><span class="bang">!</span><span>CRITICAL EDGE</span><span>关键质疑</span></p>
+      <p class="body">The 16%–38% headroom is <b>oracle-only</b>; the shipped OpKV beats the best adapted baseline by just ~2% NLL (<code>76.96</code> vs <code>78.50</code>), monetizing a small fraction of the gap it diagnoses.</p>
+    </article>
+
+  </section>
+
+  <!-- ================= BODY GRID ================= -->
+  <main class="grid">
+
+    <!-- METHODOLOGY -->
+    <section class="card panel span4">
+      <div class="ptitle-row">
+        <span class="no">01</span><h2>Methodology</h2><span class="zh">方法</span>
+      </div>
+      <p class="setup">
+        Three released stacks, <b>no fine-tuning</b>: NaVid (dense KV, 32 layers), NaVILA-LLaMA3-8B (GQA 32/8),
+        StreamVLN (BF16 Qwen2, GQA 28/4, cross-step reuse). Groups = four-layer blocks × eight temporal visual
+        bundles (64 / 56 / 64 groups). <b>Text KV is always protected.</b>
+      </p>
+      <div class="flow">
+        <div class="step"><p><b>Score</b> every visual position by mean attention over heads on the <b>first decoding query</b>.</p></div>
+        <div class="step"><p><b>Evict</b> lowest-ranked until an all-INT4 layout fits the byte cap; keep the rest ≥ FP16.</p></div>
+        <div class="step"><p><b>Probe</b> with the last 3 prompt queries + 1 decoding query — already computed, no extra pass.</p></div>
+        <div class="step"><p><b>Allocate</b> INT4/INT8/FP16 by minimizing attention-output reconstruction error, ≤ 4 rounds.</p></div>
+      </div>
+      <ul class="tight">
+        <li><b>Byte-honest budget:</b> cost includes payloads, metadata and position indices; an audit reports zero cap violations.</li>
+        <li><b>Guarded exchanges:</b> only adjacent tiers swap, byte cap must hold, loss must fall, and no probe may end worse than the initial layout.</li>
+        <li><b>Text stays 16-bit</b> — the whole method operates on the visual cache only, so prompts never degrade.</li>
+        <li><b>Why it can work:</b> deleting one position moves the output by <span class="fml">p_i (o − v_i)/(1 − p_i)</span>, while quantizing perturbs keys (attention assignment) and values (content) at once — same weight, different consequence.</li>
+      </ul>
+    </section>
+
+    <!-- DECOUPLING EVIDENCE -->
+    <section class="card panel span2">
+      <div class="ptitle-row">
+        <span class="no">02</span><h2>The Decoupling</h2><span class="zh">解耦证据</span>
+      </div>
+      <ul class="tight">
+        <li><b>9,216</b> single-group interventions over <b>48</b> NaVILA states, each scored three ways: deletion damage <span class="fml">D</span>, quantization damage <span class="fml">Q</span>, restoration benefit <span class="fml">R</span>.</li>
+        <li><span class="fml">D</span> vs <span class="fml">Q</span>: Spearman <b>ρ = −0.136</b> — weakly <i>anti</i>-correlated, the opposite of the assumption hybrid methods need.</li>
+        <li><b>58.9%</b> of well-resolved D/Q pairs are ordered the wrong way round, and the reversals appear in <b>all 48 states</b>.</li>
+        <li>Proposition 1: one shared ranking is optimal only when damages are proportional and separable across entries.</li>
+      </ul>
+    </section>
+
+    <!-- RESULTS -->
+    <section class="card panel span6">
+      <div class="ptitle-row">
+        <span class="no">03</span><h2>Results</h2><span class="zh">结果</span>
+      </div>
+
+      <div class="strip">
+        <div><span class="v">18,372</span><span class="k">closed-loop episodes</span></div>
+        <div><span class="v">54 / 54</span><span class="k">oracle wins in paired comparisons</span></div>
+        <div><span class="v">1.0–1.4 s</span><span class="k">added latency per call</span></div>
+      </div>
+
+      <div class="tblwrap">
+        <table>
+          <caption>Closed loop · success rate, native → OpKV · R2R-CE &amp; RxR-CE</caption>
+          <thead>
+            <tr>
+              <th>Stack</th><th>Bench</th><th>Native SR</th><th>OpKV SR</th><th>Retention</th><th>Compression</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>NaVid</td><td>R2R-CE</td><td class="sr">41.44%</td><td class="sr down">39.64%</td><td class="ret">95.67%</td><td>18.1×</td></tr>
+            <tr><td>NaVid</td><td>RxR-CE</td><td class="sr">47.91%</td><td class="sr up">48.49%</td><td class="ret">101.19%</td><td>37.2×</td></tr>
+            <tr><td>NaVILA-LLaMA3-8B</td><td>R2R-CE</td><td class="sr">54.00%</td><td class="sr">53.89%</td><td class="ret">99.80%</td><td>18.0×</td></tr>
+            <tr><td>NaVILA-LLaMA3-8B</td><td>RxR-CE</td><td class="sr">54.05%</td><td class="sr up">55.11%</td><td class="ret top">101.97%</td><td>18.0×</td></tr>
+            <tr><td>StreamVLN</td><td>R2R-CE</td><td class="sr">57.37%</td><td class="sr down">55.68%</td><td class="ret">97.06%</td><td>18.1×</td></tr>
+            <tr><td>StreamVLN</td><td>RxR-CE</td><td class="sr">59.28%</td><td class="sr down">57.65%</td><td class="ret">97.24%</td><td>18.1×</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="tblwrap">
+        <table>
+          <caption>Same 8 MiB cap, same ranking, same seeds · mixed precision vs eviction alone</caption>
+          <thead>
+            <tr><th>Policy</th><th>Positions / layer</th><th>Bits</th><th>SR</th><th>SPL</th><th>NE</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>TOVA (eviction only)</td><td>15</td><td>FP16</td><td class="sr">38.06%</td><td class="sr">33.35</td><td class="sr">5.85 m</td></tr>
+            <tr><td><b>OpKV</b> (evict + allocate)</td><td><b>47</b></td><td>INT8 / INT4</td><td class="sr up">39.64%</td><td class="sr up">34.33</td><td class="sr">5.79 m</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="bars">
+        <div class="bar-row"><span class="n">Direct DQR <em>· oracle</em></span><span class="track"><span class="fill" style="width:72%"></span></span><span class="v">57.34</span></div>
+        <div class="bar-row"><span class="n">Shared D <em>· measured</em></span><span class="track"><span class="fill" style="width:77%"></span></span><span class="v">61.39</span></div>
+        <div class="bar-row"><span class="n">OpKV <em>· shipped</em></span><span class="track"><span class="fill dim" style="width:96%"></span></span><span class="v">76.96</span></div>
+        <div class="bar-row"><span class="n">Best adapted score</span><span class="track"><span class="fill ref" style="width:98%"></span></span><span class="v">78.50</span></div>
+        <p class="bar-note">Reference-action NLL, nats/token ×10⁻³, matched operations and bytes. <b>Shorter is better.</b> The oracle shows 16%–38% of headroom; the shipped method recovers ~2%.</p>
+      </div>
+
+      <ul class="tight">
+        <li><b>Quantization is not a substitute for eviction:</b> all 287 positions at INT4 would need ~1.37 MB/layer — 5.2× the budget. Mixed precision buys slots, eviction buys bytes.</li>
+        <li><b>Episode length (NaVid only):</b> the OpKV-minus-native gap climbs <b>+2.67 SR points per SD of path length</b> (permutation p = 0.002) — stale visual history dilutes attention, and a fixed cap removes it. NaVILA and StreamVLN show no such trend (p = 0.64, 0.90).</li>
+        <li><b>Cost:</b> peak GPU memory unchanged on NaVILA, up to 1.4 GiB lower elsewhere; allocation adds 1.0–1.4 s per prediction.</li>
+      </ul>
+    </section>
+
+    <!-- STRENGTHS / LIMITATIONS -->
+    <section class="twopanel span6" aria-label="Strengths and limitations">
+      <div class="card panel pros">
+        <div class="ptitle-row"><span class="no">04</span><h2>Strengths</h2><span class="zh">优势</span></div>
+        <ul class="tight">
+          <li>A falsifiable mechanism claim, tested by controlled single-group interventions rather than correlation alone.</li>
+          <li>The oracle is labelled an oracle, with the deployability caveat stated up front; Figure 8 separates "measure the effect" from "match rankings to operations".</li>
+          <li>Three heterogeneous third-party stacks (dense, GQA, streaming) under <b>one</b> shared configuration table — a real generalization test.</li>
+          <li>Statistics done properly: paired exact McNemar over scenes, seeded episode bootstrap, Holm families — and "not significant" written plainly.</li>
+          <li>Appendix D reports a negative result (47 pre-generation scores fail) that saves others the work.</li>
+        </ul>
+      </div>
+      <div class="card panel cons">
+        <div class="ptitle-row"><span class="no">05</span><h2>Limitations</h2><span class="zh">局限</span></div>
+        <ul class="tight">
+          <li>Closed loop is <b>non-inferiority, not improvement</b>: no significant SR gain anywhere, and NaVid loses 1.8 points on R2R-CE.</li>
+          <li>One budget per framework (~18×). No sweep to 30× or 50× — exactly where the paper's own thesis says precision should dominate.</li>
+          <li>No ablation of the probe set (why 3 + 1?), the ≤ 4 exchange rounds, or the no-worse-than-initial guard.</li>
+          <li>Mechanism study lives on one backbone; 10 scenes per framework for NLL claims; TOVA is the only closed-loop eviction baseline, NaVid only.</li>
+          <li>1.0–1.4 s per call with no wall-clock study and no real robot; the episode-length gain may be an artifact of NaVid's absolute 8 MiB cap.</li>
+          <li>"Training-free" but not implementation-free — each stack needs a cache-interface adapter.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- QUESTIONS -->
+    <section class="card panel span6">
+      <div class="ptitle-row"><span class="no">06</span><h2>Open Questions</h2><span class="zh">待探索</span></div>
+      <ol class="qlist">
+        <li>Can an <b>online estimator of Q</b> — e.g. a rounding-error proxy from key/value norms — capture any of the 25.5% residual headroom?</li>
+        <li>What happens at <b>30×, 50×, 100×</b>? If the decoupling is fundamental, the precision decision should become decisive exactly there.</li>
+        <li>Is the NaVid long-episode gain real? Re-run NaVid under a relative cap, or NaVILA under an absolute one.</li>
+        <li>Why <b>3 prompt + 1 decoding</b> probe queries and four rounds? Sensitivity to probe count, weights <span class="fml">w_j</span> and round limit is absent.</li>
+        <li>Can the 1.0–1.4 s allocation be amortized — one layout reused for k steps, or a cheaper surrogate for <span class="fml">L(b)</span>?</li>
+        <li>Does the decoupling survive memory-augmented or semantic-map VLN, where the "stale visual history" premise no longer holds?</li>
+      </ol>
+    </section>
+
+  </main>
+
+  <footer class="foot">
+    <a href="./2612.06975.md">↗ Markdown source</a>
+    <a href="https://arxiv.org/abs/2612.06975">arXiv abs ↗</a>
+    <a href="./index.html">↩ Today's digest</a>
+    <span class="note">Dashboard distilled from the bilingual summary · figures as reported by the authors</span>
+  </footer>
+
+</div>
+
+<script>
+(function () {
+  var nav = document.getElementById('nav');
+  var bar = document.getElementById('progress');
+  var ticking = false;
+
+  function update() {
+    var doc = document.documentElement;
+    var max = doc.scrollHeight - doc.clientHeight;
+    var pct = max > 0 ? (doc.scrollTop / max) * 100 : 0;
+    if (bar) { bar.style.width = pct.toFixed(2) + '%'; }
+    if (nav) { nav.classList.toggle('scrolled', doc.scrollTop > 24); }
+    ticking = false;
+  }
+
+  window.addEventListener('scroll', function () {
+    if (!ticking) { ticking = true; window.requestAnimationFrame(update); }
+  }, { passive: true });
+
+  window.addEventListener('resize', update);
+  update();
+})();
+</script>
+</body>
+</html>

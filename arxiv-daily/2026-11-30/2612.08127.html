@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2612.08127 · Distributional Fidelity Matters — low-bit diffusion recovery</title>
+<style>
+  :root{
+    --ink:#151a20;
+    --ink-2:#39434d;
+    --muted:#6d7884;
+    --line:#e2ddd4;
+    --line-2:#efeae1;
+    --paper:#faf8f4;
+    --card:#ffffff;
+    --accent:#1b5e8c;
+    --accent-soft:#eaf2f8;
+    --accent-line:#b9d2e4;
+    --radius:14px;
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    margin:0;
+    background:var(--paper);
+    color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",Roboto,Helvetica,Arial,sans-serif;
+    line-height:1.7;
+    font-size:16px;
+    -webkit-font-smoothing:antialiased;
+  }
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline;text-underline-offset:2px}
+  .serif{font-family:"Iowan Old Style","Palatino Linotype",Palatino,"Songti SC",Georgia,serif}
+
+  /* progress */
+  #prog{position:fixed;top:0;left:0;height:2px;width:0;background:var(--accent);z-index:60;transition:width .08s linear}
+
+  /* nav */
+  .back{
+    position:fixed;top:14px;left:14px;z-index:50;
+    background:var(--card);border:1px solid var(--line);
+    padding:6px 12px;border-radius:999px;
+    font-size:12.5px;letter-spacing:.02em;color:var(--ink-2);
+    box-shadow:0 1px 2px rgba(20,26,32,.05);
+  }
+  .back:hover{color:var(--accent);border-color:var(--accent-line);text-decoration:none}
+
+  .shell{width:min(95vw,1100px);margin:0 auto;padding:74px 0 40px}
+
+  /* ---------------- HERO ---------------- */
+  .hero{padding-bottom:16px;border-bottom:1px solid var(--line)}
+  .kicker{
+    display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+    font-size:11.5px;letter-spacing:.16em;text-transform:uppercase;
+    color:var(--muted);margin-bottom:14px;
+  }
+  .kicker b{color:var(--accent);font-weight:600;letter-spacing:.14em}
+  .kicker .dot{width:4px;height:4px;border-radius:50%;background:var(--line);display:inline-block}
+  .finding{
+    margin:0 0 18px;
+    font-family:"Iowan Old Style","Palatino Linotype",Palatino,"Songti SC",Georgia,serif;
+    font-size:clamp(1.95rem,4.7vw,3.4rem);
+    line-height:1.14;
+    letter-spacing:-.02em;
+    font-weight:600;
+    max-width:19ch;
+    text-wrap:balance;
+  }
+  .finding em{font-style:normal;color:var(--accent);box-shadow:inset 0 -.09em 0 var(--accent-line)}
+  .paperline{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 14px;font-size:14.5px;color:var(--ink-2)}
+  .paperline .ptitle{font-weight:600;color:var(--ink);font-size:15.5px}
+  .paperline .sep{color:var(--line)}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+  .chip{
+    font-size:11.5px;letter-spacing:.03em;color:var(--accent);
+    background:var(--accent-soft);border:1px solid var(--accent-line);
+    padding:3px 9px;border-radius:999px;
+  }
+  .chip.plain{color:var(--muted);background:transparent;border-color:var(--line)}
+
+  /* ---------------- ASSET ROW ---------------- */
+  .assets{
+    display:grid;
+    grid-template-columns:1.02fr 1.18fr 1.02fr;
+    gap:16px;
+    margin:22px 0 8px;
+  }
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px}
+  .card h3{
+    margin:0 0 10px;font-size:10.5px;letter-spacing:.18em;text-transform:uppercase;
+    color:var(--muted);font-weight:600;
+  }
+  .metric .num{
+    font-family:"Iowan Old Style",Palatino,Georgia,serif;
+    font-size:clamp(2.1rem,4.4vw,2.85rem);
+    line-height:1.02;letter-spacing:-.025em;font-weight:600;color:var(--ink);
+    display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;
+  }
+  .metric .num .arrow{color:var(--accent);font-size:.62em;transform:translateY(-.12em)}
+  .metric .num .after{color:var(--accent)}
+  .metric .ctx{margin:10px 0 0;font-size:12.8px;line-height:1.55;color:var(--ink-2)}
+  .metric .ctx b{font-weight:600;color:var(--ink)}
+  .metric .bar{margin-top:12px;display:flex;height:6px;border-radius:3px;overflow:hidden;background:var(--line-2)}
+  .metric .bar i{display:block;background:#c4857f}
+  .metric .bar u{display:block;background:var(--accent)}
+
+  .why p{margin:0;font-size:13.6px;line-height:1.62;color:var(--ink-2)}
+  .why p strong{color:var(--ink);font-weight:600}
+
+  .edge{background:#1a2027;border-color:#1a2027;color:#e9eef3}
+  .edge h3{color:#7fa7c4}
+  .edge p{margin:0;font-size:13.4px;line-height:1.6;color:#d3dde5}
+  .edge .tag{
+    display:inline-block;margin-top:12px;font-size:11px;letter-spacing:.08em;
+    text-transform:uppercase;color:#8fb6d1;border-top:1px solid #33414d;padding-top:8px;width:100%;
+  }
+
+  /* ---------------- BODY ---------------- */
+  .dash{display:grid;grid-template-columns:repeat(12,1fr);gap:16px;margin-top:26px;align-items:start}
+  .span7{grid-column:span 7}
+  .span5{grid-column:span 5}
+  .span12{grid-column:span 12}
+
+  .body-card h3.h{
+    margin:0 0 4px;font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--accent);font-weight:600;
+  }
+  .body-card h2{margin:0 0 14px;font-size:19px;line-height:1.3;letter-spacing:-.01em}
+  .body-card p{margin:0 0 10px;font-size:14px;line-height:1.7;color:var(--ink-2)}
+  .body-card p strong{color:var(--ink)}
+  .body-card p .eq{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.6px;background:var(--accent-soft);padding:1px 5px;border-radius:4px;color:#164e73}
+
+  /* flow strip */
+  .flow{display:grid;grid-template-columns:1fr auto 1fr auto 1fr;gap:6px;align-items:stretch;margin:4px 0 16px}
+  .flow .step{border:1px solid var(--line);border-radius:10px;padding:9px 10px;background:#fdfcfa}
+  .flow .step b{display:block;font-size:11.5px;letter-spacing:.04em;color:var(--ink);margin-bottom:3px}
+  .flow .step span{display:block;font-size:11px;line-height:1.45;color:var(--muted)}
+  .flow .step.hot{border-color:var(--accent-line);background:var(--accent-soft)}
+  .flow .step.hot b{color:var(--accent)}
+  .flow .arw{align-self:center;color:var(--accent);font-size:15px;padding:0 1px}
+
+  ul.tight{margin:0;padding-left:0;list-style:none}
+  ul.tight li{position:relative;padding-left:16px;margin-bottom:9px;font-size:13.7px;line-height:1.6;color:var(--ink-2)}
+  ul.tight li::before{content:"";position:absolute;left:0;top:.62em;width:6px;height:2px;background:var(--accent-line)}
+  ul.tight li b{color:var(--ink);font-weight:600}
+
+  /* tables */
+  .tbl-wrap{margin:14px 0 4px;overflow-x:auto}
+  table{width:100%;border-collapse:collapse;font-size:12.6px;min-width:280px}
+  caption{caption-side:top;text-align:left;font-size:10.8px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);padding-bottom:6px}
+  th{text-align:right;font-weight:600;font-size:10.8px;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);padding:5px 8px;border-bottom:1px solid var(--line)}
+  th:first-child,td:first-child{text-align:left}
+  td{text-align:right;padding:5px 8px;border-bottom:1px solid var(--line-2);font-variant-numeric:tabular-nums;color:var(--ink-2)}
+  tr.best td{color:var(--accent);font-weight:650;background:#f6fafd}
+  tr.best td:first-child::after{content:" ◆";font-size:8px;vertical-align:2px}
+  tr.ref td{color:var(--muted);font-style:italic}
+  tr.warn td{color:#8a4a44}
+
+  /* strengths / limits */
+  .pair{display:grid;grid-template-columns:1fr 1fr;gap:16px;grid-column:span 12;align-items:start}
+  .pair .card{height:100%}
+  .good{background:#fff;border-top:3px solid var(--accent)}
+  .bad{background:#fffdfb;border-top:3px solid #b9766e}
+  .bad h3.h{color:#a05b53}
+  ul.tight.small li{font-size:13.2px;margin-bottom:8px}
+  .bad ul.tight li::before{background:#d9b3ae}
+
+  /* questions */
+  .q{grid-column:span 12;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:18px 20px}
+  .q h3.h{margin:0 0 12px;font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--muted);font-weight:600}
+  .q ol{margin:0;padding-left:0;list-style:none;counter-reset:q;display:grid;grid-template-columns:1fr 1fr;gap:8px 26px}
+  .q li{counter-increment:q;position:relative;padding-left:24px;font-size:13.2px;line-height:1.6;color:var(--ink-2)}
+  .q li::before{
+    content:counter(q,decimal-leading-zero);position:absolute;left:0;top:.05em;
+    font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:var(--accent);font-weight:600;
+  }
+
+  /* footer */
+  footer{margin-top:30px;padding-top:16px;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;font-size:12.6px;color:var(--muted)}
+  footer a{font-weight:600}
+  .srcnote{font-size:11.6px;color:var(--muted);line-height:1.5}
+
+  @media (max-width:900px){
+    .assets{grid-template-columns:1fr 1fr}
+    .assets .edge{grid-column:span 2}
+    .span7,.span5{grid-column:span 12}
+    .q ol{grid-template-columns:1fr}
+  }
+  @media (max-width:720px){
+    .shell{padding-top:64px}
+    .assets{grid-template-columns:1fr}
+    .assets .edge{grid-column:span 1}
+    .pair{grid-template-columns:1fr}
+    .flow{grid-template-columns:1fr;gap:4px}
+    .flow .arw{transform:rotate(90deg);justify-self:center}
+    .finding{max-width:none}
+    .back{top:10px;left:10px}
+  }
+</style>
+</head>
+<body>
+<div id="prog"></div>
+<a class="back" href="./index.html">↩ Today&#8217;s digest</a>
+
+<main class="shell">
+
+  <!-- ================= HERO ================= -->
+  <header class="hero">
+    <div class="kicker">
+      <b>Key finding</b><span class="dot"></span>
+      <span>arXiv 2612.08127</span><span class="dot"></span>
+      <span>Diffusion quantization</span>
+    </div>
+
+    <h1 class="finding">Low-bit diffusion breaks because MSE regression <em>shrinks</em> detail &#8212; match the distribution instead.</h1>
+
+    <div class="paperline">
+      <a class="ptitle" href="https://arxiv.org/abs/2612.08127" target="_blank" rel="noopener">Distributional Fidelity Matters: Recovering Low-Bit Diffusion Generators</a>
+      <span class="sep">/</span>
+      <span>Ningyuan Liu, Jusheng Zhang, Qinglin Zeng, Wenhao Wang et al.</span>
+      <span class="sep">/</span>
+      <span>2026-11-30</span>
+    </div>
+
+    <div class="chips">
+      <span class="chip">DMQuant</span>
+      <span class="chip">post-training quantization</span>
+      <span class="chip">W2A4 / W2A3</span>
+      <span class="chip plain">one-step &amp; few-step</span>
+      <span class="chip plain">distribution matching</span>
+    </div>
+  </header>
+
+  <!-- ================= ASSETS ================= -->
+  <section class="assets" aria-label="Key assets">
+
+    <article class="card metric">
+      <h3>Key metric</h3>
+      <div class="num">
+        <span>84.64</span>
+        <span class="arrow">&#8594;</span>
+        <span class="after">52.28</span>
+      </div>
+      <p class="ctx"><b>COCO-2k FID</b>, PixArt-OneStep at W2A4. Best baseline QVGen stalls at <b>79.88</b>; full precision is 50.26.</p>
+      <div class="bar" aria-hidden="true"><i style="width:72%"></i><u style="width:28%"></u></div>
+    </article>
+
+    <article class="card why">
+      <h3>Why this matters</h3>
+      <p>2-bit diffusion collapses not because quantization is hopeless, but because MSE regression flattens texture. Fixing the training target recovers quality with <strong>zero inference cost</strong>.</p>
+    </article>
+
+    <article class="card edge">
+      <h3>Critical edge</h3>
+      <p>Three of four baselines ran without the activation step-size and clipping machinery their own papers rely on — so the headline margin is an upper bound, not a like-for-like win.</p>
+      <span class="tag">The −27.6 FID gap is inflated</span>
+    </article>
+
+  </section>
+
+  <!-- ================= BODY ================= -->
+  <section class="dash">
+
+    <!-- Method -->
+    <article class="card body-card span7">
+      <h3 class="h">Methodology</h3>
+      <h2>Freeze the quantized weights, retrain only the generator — with a score gap instead of a sample match.</h2>
+
+      <div class="flow" aria-label="Recovery pipeline">
+        <div class="step"><b>1 &middot; PTQ init</b><span>OrbitQuant / SVDQuant + GPTQ produces G<sub>θ0</sub></span></div>
+        <div class="arw">&#8594;</div>
+        <div class="step hot"><b>2 &middot; DM update</b><span>Target score vs online score discrepancy</span></div>
+        <div class="arw">&#8594;</div>
+        <div class="step"><b>3 &middot; Deploy</b><span>Score nets dropped; same architecture, same steps</span></div>
+      </div>
+
+      <p><strong>Setup.</strong> A distilled generator &#8212; one-step PixArt / SDXL, or four-step SenseFlow-SD3.5 &#8212; is quantized to <span class="eq">G_θ0</span>. Only θ is trained: architecture, quantized representation and sampling schedule stay frozen.</p>
+      <p><strong>Objective.</strong> Instead of regressing <span class="eq">G_θ(z,c)</span> toward <span class="eq">S(z,c)</span> for the <em>same</em> z, DMQuant matches distributions, minimizing <span class="eq">J(θ)=E[β_t D_KL(q_θ,t ‖ p_r,t)]</span>. Permuting noise samples leaves J unchanged &#8212; and that invariance is exactly what licenses a new noise&#8594;image map while restoring output statistics.</p>
+      <p><strong>Gradient.</strong> The score difference collapses, through clean-latent predictions, to <span class="eq">∇_θ J = E[J_θᵀ(x̂_q − x̂_r)]</span>: the gap between the online and target denoiser estimates. Implementation uses <span class="eq">d=(x̂_f−x̂_r)/w</span>, <span class="eq">w=mean|x−x̂_r|</span>, stop-gradiented, which keeps per-band energy corrections balanced across samples and noise levels.</p>
+      <p><strong>Targets.</strong> A frozen teacher denoiser when available; otherwise a copy of the full-precision generator fitted on its own samples for 4k updates. No teacher weights, no real images.</p>
+      <p><strong>Budget.</strong> COCO captions only (40k / 10k / 4k), 2000 generator updates, batch 8/4/4, Adam at 1e-5 to 1e-6, BF16 with gradient checkpointing.</p>
+    </article>
+
+    <!-- Results -->
+    <article class="card body-card span5">
+      <h3 class="h">Results</h3>
+      <h2>Regression doesn&#8217;t just underperform &#8212; it actively damages.</h2>
+
+      <div class="tbl-wrap">
+        <table>
+          <caption>PixArt-OneStep &middot; W2A4 &middot; COCO-2k</caption>
+          <thead><tr><th>Method</th><th>FID ↓</th><th>ImageReward ↑</th></tr></thead>
+          <tbody>
+            <tr><td>PTQ, no recovery</td><td>84.64</td><td>−0.227</td></tr>
+            <tr><td>EfficientDM</td><td>84.65</td><td>&mdash;</td></tr>
+            <tr><td>QuEST</td><td>85.86</td><td>&mdash;</td></tr>
+            <tr><td>QVGen (best baseline)</td><td>79.88</td><td>−0.128</td></tr>
+            <tr class="best"><td>DMQuant</td><td>52.28</td><td>0.507</td></tr>
+            <tr class="ref"><td>Full precision</td><td>50.26</td><td>&mdash;</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <ul class="tight" style="margin-top:14px">
+        <li><b>Both metrics move together.</b> ImageReward swings −0.227 &#8594; 0.507, while the strongest baseline stays negative.</li>
+        <li><b>Harsher bits, bigger win.</b> W2A3 FID 138.68 &#8594; 57.92 against QVGen&#8217;s 105.16 &#8212; a 47-point margin.</li>
+        <li><b>MSE is the bug.</b> A matched regression control on SVDQuant W3A4 cuts latent MSE 0.323 &#8594; 0.243 yet <em>raises</em> FID 53.93 &#8594; 75.12.</li>
+        <li><b>Any regression hurts.</b> Mixing λ of regression into DM degrades monotonically (below).</li>
+      </ul>
+
+      <div class="tbl-wrap">
+        <table>
+          <caption>λ sweep &middot; regression mixed into DM</caption>
+          <thead><tr><th>λ</th><th>FID ↓</th><th>ImageReward ↑</th></tr></thead>
+          <tbody>
+            <tr class="best"><td>0.00</td><td>49.97</td><td>0.704</td></tr>
+            <tr><td>0.03</td><td>50.94</td><td>0.637</td></tr>
+            <tr><td>0.30</td><td>52.07</td><td>0.557</td></tr>
+            <tr><td>3.00</td><td>61.29</td><td>0.307</td></tr>
+            <tr class="warn"><td>Pure regression</td><td>62.95</td><td>0.251</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <ul class="tight" style="margin-top:14px">
+        <li><b>Teacher-free is nearly free.</b> 52.39 vs 52.28 FID when the target is fitted from the FP generator alone.</li>
+        <li><b>Deployment is real.</b> W2A4 PixArt: 1226.4 &#8594; 639.7 MB, 12.5 &#8594; 8.9 ms (1.41×), unchanged sampling steps.</li>
+        <li><b>Scales to 12B.</b> FLUX.1-schnell W2A4 FID 42.50 &#8594; 39.86; ImageReward 0.785 &#8594; 0.976.</li>
+        <li><b>Humans agree.</b> 71&#8211;83% prompt-level win rate over QVGen, 20 raters, 200 prompts.</li>
+      </ul>
+    </article>
+
+    <!-- Strengths / Limitations -->
+    <div class="pair">
+      <article class="card good">
+        <h3 class="h">Strengths</h3>
+        <ul class="tight small">
+          <li><b>Diagnosis is measurable.</b> A per-band energy spectrum ρ_k anyone can compute, plus a Wiener-style closed form predicting which bands die as quantization residual grows.</li>
+          <li><b>An exactly solvable 4-D counterexample.</b> At 1 bit the global regression optimum retains 74.15% of reference energy with W₂² = 1.93, while a feasible map hits W₂² = 0 &#8212; so the failure is structural, not an optimization artifact.</li>
+          <li><b>No inference overhead.</b> Supervision networks are training-only; architecture and sampling steps untouched.</li>
+          <li><b>Unusual breadth.</b> Three architectures (DiT / UNet / MMDiT), two quantizers, one- and four-step generators, plus a 12B FLUX extension.</li>
+          <li><b>Honest about losses.</b> The SD3.5 four-step FID loss, collapsed SVDQuant W2A4 and degenerate QVGen are all reported in the body.</li>
+        </ul>
+      </article>
+
+      <article class="card bad">
+        <h3 class="h">Limitations</h3>
+        <ul class="tight small">
+          <li><b>Baselines were re-implemented short.</b> Under dynamic activation quantization, EfficientDM and QuEST lose their step-size learning and QVGen its clipping &#8212; QVGen even degrades SDXL W2A4 from 45.65 to 98.18, a tell.</li>
+          <li><b>Single run per configuration.</b> No seeds, no confidence intervals; margins like 49.95 vs 49.02 sit inside FID sampling noise.</li>
+          <li><b>The regression straw man is partly self-defeated.</b> Their own LPIPS-Regression control reaches 52.36 vs 50.21 &#8212; a far narrower gap than the abstract implies.</li>
+          <li><b>Failure boundary unclear.</b> SVDQuant W2A4 degeneration is acknowledged but unexplained; four-step SD3.5 W2A3 loses FID to QVGen (61.23 vs 53.00).</li>
+          <li><b>Narrow bit range and domain.</b> 2&#8211;3-bit weights on latent diffusion with COCO captions only; no W2A2, no 1.58-bit, no video or audio.</li>
+          <li><b>Costly and under-specified.</b> 2.38 s/update and 23 GB peak vs 1.30&#8211;1.38 s for baselines; teacher-free fitting is fragile (4k vs 16k updates swings FID 3.4).</li>
+        </ul>
+      </article>
+    </div>
+
+    <!-- Questions -->
+    <section class="q">
+      <h3 class="h">Questions for further exploration</h3>
+      <ol>
+        <li>How much of the PixArt W2A4 gap survives if QVGen and EfficientDM are handed their native step-size learning and clipping?</li>
+        <li>Does DMQuant still win at W2A2 or 1.58-bit, or does the score-discrepancy signal itself become too noisy?</li>
+        <li>Why win on one-step models but lose FID on four-step SD3.5 &#8212; backward-simulation variance, MMDiT, or the 4k caption pool?</li>
+        <li>How sensitive is the result to two online updates per generator step and to the normalization w?</li>
+        <li>Can the band-energy diagnostic be lifted into pixel space to link latent measurement with perceived quality?</li>
+        <li>Does distribution matching degrade more gracefully than regression under cross-model supervision?</li>
+      </ol>
+    </section>
+
+  </section>
+
+  <footer>
+    <a href="./2612.08127.md">↗ Markdown source</a>
+    <span class="srcnote">Assets extracted from TL;DR, Results, Relevance and Critical Assessment of the source summary. All figures quoted as reported; no headline metric was inferred.</span>
+  </footer>
+
+</main>
+
+<script>
+  (function(){
+    var bar = document.getElementById("prog");
+    function tick(){
+      var h = document.documentElement;
+      var max = h.scrollHeight - h.clientHeight;
+      var p = max > 0 ? (h.scrollTop || document.body.scrollTop) / max : 0;
+      bar.style.width = (p * 100).toFixed(2) + "%";
+    }
+    window.addEventListener("scroll", tick, { passive: true });
+    window.addEventListener("resize", tick);
+    tick();
+  })();
+</script>
+</body>
+</html>

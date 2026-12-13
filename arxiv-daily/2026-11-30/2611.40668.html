@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>HeteroMoE — 4.40× MoE offload throughput · 2611.40668</title>
+<style>
+  :root{
+    --paper:#f6f5f0;
+    --card:#ffffff;
+    --ink:#14171c;
+    --ink-2:#3c424c;
+    --ink-3:#6d747f;
+    --rule:#e3e0d5;
+    --rule-soft:#eeebe1;
+    --acc:#1d4ed8;
+    --acc-tint:#e8edfb;
+    --dark:#11141a;
+    --dark-ink:#f3f1ea;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue",
+            "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    margin:0;
+    background:var(--paper);
+    color:var(--ink);
+    font-family:var(--sans);
+    font-size:16px;
+    line-height:1.62;
+    letter-spacing:.002em;
+    -webkit-font-smoothing:antialiased;
+  }
+  a{color:var(--acc);text-decoration:none}
+  a:hover{text-decoration:underline;text-underline-offset:2px}
+  .wrap{width:min(95vw,1100px);margin:0 auto;padding:0 0 64px}
+
+  /* ---------- fixed nav ---------- */
+  .nav{
+    position:fixed;top:14px;left:max(2.5vw,18px);z-index:50;
+    display:inline-flex;align-items:center;gap:6px;
+    padding:7px 13px 7px 11px;
+    background:var(--card);
+    border:1px solid var(--rule);
+    border-radius:999px;
+    font-size:12.5px;font-weight:600;letter-spacing:.01em;
+    color:var(--ink-2);
+    box-shadow:0 1px 0 rgba(20,23,28,.04);
+  }
+  .nav:hover{color:var(--acc);text-decoration:none;border-color:#c9d4f3}
+
+  /* ---------- hero ---------- */
+  .hero{padding:74px 0 0}
+  .eyebrow{
+    display:flex;flex-wrap:wrap;align-items:center;gap:10px;
+    font-family:var(--mono);
+    font-size:11.5px;letter-spacing:.09em;text-transform:uppercase;
+    color:var(--ink-3);
+  }
+  .eyebrow .dot{width:5px;height:5px;border-radius:50%;background:var(--acc);display:inline-block}
+  .hero h1{
+    margin:22px 0 0;
+    font-size:clamp(29px,4.55vw,55px);
+    line-height:1.06;
+    letter-spacing:-.024em;
+    font-weight:680;
+    max-width:19ch;
+    text-wrap:balance;
+  }
+  .hero h1 .hl{box-shadow:inset 0 -.15em 0 rgba(29,78,216,.15)}
+  .hero .gloss{
+    margin:20px 0 0;
+    max-width:62ch;
+    font-size:15.5px;line-height:1.85;
+    color:var(--ink-2);
+    padding-left:14px;
+    border-left:2px solid var(--acc);
+  }
+  .hero .tmeta{margin:24px 0 0;max-width:74ch}
+  .hero .tmeta .title{
+    display:block;
+    font-size:14.5px;line-height:1.5;
+    color:var(--ink-2);font-weight:600;
+  }
+  .hero .tmeta .title::before{content:"↗ ";color:var(--acc);font-weight:500}
+  .hero .tmeta .by{
+    margin:7px 0 0;
+    font-size:12.5px;color:var(--ink-3);
+    font-family:var(--mono);letter-spacing:.01em;
+  }
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 0}
+  .chips span{
+    font-family:var(--mono);
+    font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;
+    color:var(--ink-2);
+    border:1px solid var(--rule);
+    background:#fff;
+    padding:3px 8px;border-radius:2px;
+  }
+  .chips span.accent{color:var(--acc);border-color:#ccd7f5;background:var(--acc-tint)}
+
+  /* ---------- shared card ---------- */
+  .card{
+    background:var(--card);
+    border:1px solid var(--rule);
+    border-radius:3px;
+    padding:22px 24px 24px;
+    min-width:0;
+  }
+  .lab{
+    display:flex;align-items:center;gap:8px;
+    font-family:var(--mono);
+    font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;
+    color:var(--ink-3);
+    margin:0 0 12px;
+  }
+  .lab::after{content:"";flex:1;height:1px;background:var(--rule-soft)}
+  h2{font-size:17px;line-height:1.3;margin:0 0 10px;letter-spacing:-.01em;font-weight:660}
+  .card p{margin:0 0 10px}
+  .card p:last-child{margin-bottom:0}
+  .small{font-size:13px;color:var(--ink-2)}
+
+  /* ---------- asset row ---------- */
+  .assets{
+    display:grid;
+    grid-template-columns:0.92fr 1.02fr 1.16fr;
+    gap:16px;
+    margin:36px 0 0;
+    align-items:start;
+  }
+  .metric .num{
+    font-size:clamp(58px,8.2vw,94px);
+    line-height:.86;
+    font-weight:700;
+    letter-spacing:-.045em;
+    color:var(--acc);
+    font-variant-numeric:tabular-nums;
+    margin:2px 0 10px;
+  }
+  .metric .num sup{font-size:.4em;font-weight:600;letter-spacing:0;top:-.85em;color:var(--acc)}
+  .metric .ctx{font-size:13px;line-height:1.55;color:var(--ink-2);max-width:30ch}
+  .metric .strip{
+    display:grid;grid-template-columns:1fr 1fr;gap:0;
+    margin:16px 0 0;border-top:1px solid var(--rule-soft);
+  }
+  .metric .strip div{padding:10px 10px 0 0}
+  .metric .strip div + div{border-left:1px solid var(--rule-soft);padding-left:12px}
+  .metric .strip b{
+    display:block;font-family:var(--mono);font-size:15px;font-weight:600;
+    letter-spacing:-.01em;color:var(--ink);
+  }
+  .metric .strip i{
+    display:block;font-style:normal;font-size:10.5px;line-height:1.4;
+    color:var(--ink-3);letter-spacing:.02em;margin-top:2px;
+  }
+
+  .why p{font-size:16.5px;line-height:1.55;letter-spacing:-.005em;color:var(--ink)}
+  .why .zh{margin-top:12px;font-size:13px;line-height:1.9;color:var(--ink-3)}
+
+  .edge{background:var(--dark);border-color:var(--dark);color:var(--dark-ink)}
+  .edge .lab{color:#9aa2b1}
+  .edge .lab::after{background:#252b36}
+  .edge h2{color:#fff;font-size:15px}
+  .edge p{font-size:15px;line-height:1.58;color:#eeece4}
+  .edge .zh{
+    margin-top:12px;font-size:12.5px;line-height:1.85;color:#9ba3b2;
+    padding-top:10px;border-top:1px solid #252b36;
+  }
+  .edge .flag{
+    display:inline-block;margin-bottom:8px;
+    font-family:var(--mono);font-size:10px;letter-spacing:.14em;text-transform:uppercase;
+    color:#cfd6ff;background:#1c2436;border:1px solid #2b3648;
+    padding:2px 7px;border-radius:2px;
+  }
+
+  /* ---------- body grid ---------- */
+  .body{display:grid;grid-template-columns:1.04fr 0.96fr;gap:16px;margin:16px 0 0;align-items:start}
+
+  .steps{list-style:none;counter-reset:s;margin:6px 0 0;padding:0}
+  .steps li{
+    counter-increment:s;
+    position:relative;
+    padding:0 0 14px 34px;
+    border-left:1px solid var(--rule);
+    margin-left:9px;
+  }
+  .steps li:last-child{border-left-color:transparent;padding-bottom:0}
+  .steps li::before{
+    content:counter(s);
+    position:absolute;left:-9px;top:1px;
+    width:17px;height:17px;border-radius:50%;
+    background:#fff;border:1px solid #c8d3ef;color:var(--acc);
+    font-family:var(--mono);font-size:9.5px;font-weight:700;
+    display:grid;place-items:center;
+  }
+  .steps b{
+    display:block;font-size:12px;letter-spacing:.09em;text-transform:uppercase;
+    font-family:var(--mono);color:var(--ink);margin-bottom:3px;font-weight:600;
+  }
+  .steps p{font-size:13.5px;line-height:1.62;color:var(--ink-2);margin:0}
+
+  .eq{
+    margin:14px 0 0;
+    background:#faf9f4;
+    border:1px solid var(--rule-soft);
+    border-left:2px solid var(--acc);
+    padding:12px 14px;
+    font-family:var(--mono);
+    font-size:12px;line-height:1.95;
+    color:var(--ink);
+    overflow-x:auto;
+    white-space:nowrap;
+  }
+  .eq em{font-style:normal;color:var(--acc);font-weight:600}
+  .eq .cm{color:var(--ink-3)}
+
+  /* results tables */
+  .tbl{width:100%;border-collapse:collapse;margin:4px 0 0;font-size:12.8px}
+  .tbl caption{
+    caption-side:top;text-align:left;
+    font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;
+    color:var(--ink-3);padding-bottom:6px;
+  }
+  .tbl th{
+    text-align:left;font-weight:600;font-size:10.5px;letter-spacing:.06em;
+    text-transform:uppercase;color:var(--ink-3);
+    border-bottom:1px solid var(--rule);
+    padding:0 8px 6px 0;vertical-align:bottom;
+  }
+  .tbl td{padding:7px 8px 7px 0;border-bottom:1px solid var(--rule-soft);vertical-align:top;line-height:1.45}
+  .tbl th:last-child,.tbl td:last-child{padding-right:0}
+  .tbl .r{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums}
+  .tbl td .dim{color:var(--ink-3);font-size:11.5px}
+  .tbl tr.key td{font-weight:600}
+  .tbl tr.key .r{color:var(--acc)}
+
+  /* gpu-share bars */
+  .bars{margin:14px 0 0}
+  .bars .bt{
+    font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;
+    color:var(--ink-3);margin-bottom:8px;
+  }
+  .bar-row{
+    display:grid;grid-template-columns:minmax(0,1.02fr) minmax(0,1.05fr) auto;
+    gap:9px;align-items:center;margin-bottom:6px;
+  }
+  .bar-name{font-size:11.5px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .bar-row.self .bar-name{color:var(--ink);font-weight:600}
+  .track{height:7px;background:#eeebe1;border-radius:1px;overflow:hidden}
+  .track i{display:block;height:100%;background:#c5bfae}
+  .bar-row.self .track i{background:var(--acc)}
+  .bar-val{font-family:var(--mono);font-size:11px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+  .bar-row.self .bar-val{color:var(--acc);font-weight:600}
+  .cap{font-size:11.5px;line-height:1.55;color:var(--ink-3);margin:9px 0 0}
+
+  ul.tight{list-style:none;margin:8px 0 0;padding:0}
+  ul.tight li{
+    position:relative;padding-left:13px;margin-bottom:8px;
+    font-size:13.2px;line-height:1.58;color:var(--ink-2);
+  }
+  ul.tight li::before{
+    content:"";position:absolute;left:0;top:.66em;
+    width:5px;height:1px;background:var(--acc);opacity:.55;
+  }
+  ul.tight li b{color:var(--ink);font-weight:600}
+
+  /* strengths / limitations */
+  .pair{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:16px 0 0;align-items:start}
+  .pair .card h2{display:flex;align-items:baseline;gap:8px}
+  .pair .card h2 small{
+    font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;
+    color:var(--ink-3);font-weight:500;
+  }
+  .lim{border-top:2px solid var(--dark)}
+  .str{border-top:2px solid var(--acc)}
+
+  /* questions */
+  .qs{margin:16px 0 0}
+  .qs ol{
+    list-style:none;counter-reset:q;margin:4px 0 0;padding:0;
+    display:grid;grid-template-columns:1fr 1fr;gap:10px 26px;
+  }
+  .qs li{
+    counter-increment:q;position:relative;padding-left:22px;
+    font-size:13px;line-height:1.6;color:var(--ink-2);
+  }
+  .qs li::before{
+    content:"Q" counter(q);
+    position:absolute;left:0;top:.15em;
+    font-family:var(--mono);font-size:10px;color:var(--acc);letter-spacing:.02em;
+  }
+
+  /* footer */
+  .foot{
+    display:flex;flex-wrap:wrap;gap:14px;align-items:baseline;justify-content:space-between;
+    margin:26px 0 0;padding-top:14px;border-top:1px solid var(--rule);
+    font-family:var(--mono);font-size:11px;letter-spacing:.04em;color:var(--ink-3);
+  }
+  .foot a{font-weight:600}
+  .foot .note{max-width:52ch;line-height:1.6}
+
+  @media (max-width:980px){
+    .assets{grid-template-columns:1fr 1fr}
+    .assets .edge{grid-column:1/-1}
+    .body{grid-template-columns:1fr}
+  }
+  @media (max-width:720px){
+    body{font-size:15px}
+    .hero{padding-top:64px}
+    .assets{grid-template-columns:1fr}
+    .pair{grid-template-columns:1fr}
+    .qs ol{grid-template-columns:1fr}
+    .hero h1{max-width:none}
+    .card{padding:18px 18px 20px}
+    .metric .num{font-size:74px}
+    .bar-row{grid-template-columns:minmax(0,1fr) auto}
+    .bar-row .track{grid-column:1/-1;order:3}
+  }
+  @media (prefers-reduced-motion:no-preference){
+    .hero h1,.assets,.body,.pair,.qs{animation:rise .5s cubic-bezier(.2,.7,.3,1) both}
+    .assets{animation-delay:.06s}
+    .body{animation-delay:.12s}
+    @keyframes rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  }
+</style>
+</head>
+<body>
+<a class="nav" href="./index.html">↩ Today's digest</a>
+
+<div class="wrap">
+
+  <!-- ============ HERO: the key finding ============ -->
+  <header class="hero">
+    <div class="eyebrow">
+      <span class="dot"></span>
+      <span>arXiv 2611.40668</span>
+      <span>·</span>
+      <span>30 Nov 2026</span>
+      <span>·</span>
+      <span>systems · MoE serving</span>
+    </div>
+
+    <h1>Hybrid MoE serving ships too many experts to the GPU — the fused CPU call is a <span class="hl">roofline, not a sum</span>.</h1>
+
+    <p class="gloss">
+      已有 CPU–GPU 专家划分把“融合 CPU 调用”当作各专家固定代价的线性和，因而高估 CPU 代价 4.0–4.8 倍、向 GPU 搬运过多专家。
+      HeteroMoE 用 roofline（host 内存读带宽 vs token 计算量）重新建模，并在<strong>每次 MoE 调用</strong>上求解 CPU/GPU 关键路径的平衡点。
+    </p>
+
+    <div class="tmeta">
+      <a class="title" href="https://arxiv.org/abs/2611.40668" target="_blank" rel="noopener">Activation-Aware Balancing of Fused CPU and GPU Expert Execution for Offline MoE Inference</a>
+      <p class="by">Borui Xu, Weihao Cui, Yao Chen, Weiguo Liu, et al. · NUS / HUST / SDU · <span>HeteroMoE</span></p>
+    </div>
+
+    <div class="chips">
+      <span class="accent">expert offloading</span>
+      <span>cpu–gpu heterogeneous</span>
+      <span>roofline cost model</span>
+      <span>DeepSeek-R1 671B</span>
+      <span>Kimi-K2 1T</span>
+      <span>Q4_K_M</span>
+    </div>
+  </header>
+
+  <!-- ============ ASSET ROW ============ -->
+  <section class="assets">
+
+    <article class="card metric">
+      <div class="lab">Key metric</div>
+      <div class="num">4.40<sup>×</sup></div>
+      <p class="ctx">peak end-to-end throughput over the strongest baseline — H100, DeepSeek-R1 671B, ChatGPT-prompts @360, 32 generated tokens</p>
+      <div class="strip">
+        <div><b>1.45×</b><i>floor — AIME2024 @30</i></div>
+        <div><b>1.80–2.70×</b><i>same-engine policy A/B</i></div>
+      </div>
+    </article>
+
+    <article class="card why">
+      <div class="lab">Why this matters</div>
+      <h2>A wrong split costs more than a faster kernel.</h2>
+      <p>When a 671B model lives in host RAM, every MoE call is a CPU/GPU split decision — and the split, not the kernel, is where the throughput is.</p>
+      <p class="zh">对单卡大内存的 MoE 推理，收益主要来自“搬多少最热专家”这一决策本身：同引擎换规则即得 1.80–2.70×，而自研 kernel 单独只有 1.00–1.03×。</p>
+    </article>
+
+    <article class="card edge">
+      <span class="flag">⚠ Critical edge</span>
+      <h2>The attribution is convincing; the quality claim is not.</h2>
+      <p>1.80–2.70× from the decision rule alone is well isolated — but 5 samples × 30 AIME questions cannot settle the 6-point pass@1 gap that favors HybriMoE.</p>
+      <p class="zh">Table 4 的“无质量退化”对 KTransformers 成立，但 HybriMoE 在 AIME2024 上反而高 6 个点（57.3 → 63.3 pass@1），作者以采样波动带过，样本量不足以判定。</p>
+    </article>
+
+  </section>
+
+  <!-- ============ BODY ============ -->
+  <div class="body">
+
+    <article class="card">
+      <div class="lab">Methodology · distilled</div>
+      <h2>Measure the error, model the branch, solve for one scalar.</h2>
+      <p class="small">Single node, offline batch inference. All routed experts sit in pinned host memory as one Q4_K_M GGUF shared by both engines; attention (MLA), KV cache, gating and shared experts stay on the GPU. Moving an expert changes only where it runs — routing and semantics are untouched.</p>
+
+      <ol class="steps">
+        <li>
+          <b>Observe</b>
+          <p>Activations are workload-dependent: ~13% top-10 expert overlap between AIME2024 and ChatGPT-prompts at batch 30. Yet &gt;60% of a layer's actives recur between adjacent decode steps — so per-call scheduling beats static pinning.</p>
+        </li>
+        <li>
+          <b>Refute</b>
+          <p>An additive per-expert model predicts 328 ms for a ~200-expert fused CPU call; the real call takes 68.7 ms on A6000 (batch 600). 4.0–4.8× overestimate — which is exactly why prior systems over-offload.</p>
+        </li>
+        <li>
+          <b>Model</b>
+          <p>Fused CPU time is max(host-DRAM bytes, token work); the GPU branch is a transfer-then-kernel critical path. Equal expert weight sizes make <em>hottest-first</em> optimal for a fixed m, collapsing the search to one scalar.</p>
+        </li>
+        <li>
+          <b>Schedule &amp; execute</b>
+          <p>Prefix-sum scan over ~256 candidates picks m* in 0.10–0.17 ms (0.25–0.52% of a decode call). One sync per layer, CPU task submitted first, each transferred expert computes as its weights land, 0.9-decayed expert cache, up to 8-expert prefetch, custom AVX-512 VNNI kernel.</p>
+        </li>
+      </ol>
+
+      <div class="eq">
+        t_cpu(m) = t0 + max( <span class="cm">host bytes</span> , <span class="cm">token work</span> ) &nbsp;·&nbsp; t_cpu(N) = 0<br />
+        t_gpu(m) = t0 + max( t_tr·m , Σ kernel(c) )<br />
+        <em>m* = argmin over 0..N of max( t_cpu(m) , t_gpu(m) )</em>
+      </div>
+    </article>
+
+    <article class="card">
+      <div class="lab">Results</div>
+      <h2>Gains hold at 1T scale, and survive a same-engine swap.</h2>
+
+      <table class="tbl">
+        <caption>End-to-end vs strongest baseline</caption>
+        <thead><tr><th>Platform / model</th><th class="r">Speedup</th></tr></thead>
+        <tbody>
+          <tr class="key"><td>H100 80G · DeepSeek-R1 671B</td><td class="r">1.45–4.40×</td></tr>
+          <tr><td>A6000 48G · DeepSeek-R1 671B</td><td class="r">1.16–3.86×</td></tr>
+          <tr class="key"><td>H100 80G · Kimi-K2 1T (384 experts)</td><td class="r">1.51–3.70×</td></tr>
+        </tbody>
+      </table>
+      <p class="cap">The strongest baseline itself changes with workload (KTransformers at batch 30/80, HybriMoE at 360/600) — evidence that fixed placement is regime-specific.</p>
+
+      <table class="tbl" style="margin-top:16px">
+        <caption>Same backend, only the rule changes · A6000 · 256 tokens</caption>
+        <thead><tr><th>Workload</th><th class="r">Ours</th><th class="r">Hybri.</th><th class="r">Fiddler</th></tr></thead>
+        <tbody>
+          <tr class="key"><td>ChatGPT@360</td><td class="r">113.77</td><td class="r">63.09</td><td class="r">60.76</td></tr>
+          <tr class="key"><td>ShareGPT@600</td><td class="r">140.04</td><td class="r">70.18</td><td class="r">51.89</td></tr>
+        </tbody>
+      </table>
+      <p class="cap">tokens/s · 1.80× / 1.87× and 2.00× / 2.70× · 87–88% of the authors' own theoretical-best bound.</p>
+
+      <div class="bars">
+        <div class="bt">Share of active experts placed on the GPU</div>
+        <div class="bar-row self">
+          <span class="bar-name">HeteroMoE (roofline)</span>
+          <div class="track"><i style="width:24%"></i></div>
+          <span class="bar-val">17.9% · 113.8 t/s</span>
+        </div>
+        <div class="bar-row">
+          <span class="bar-name">HybriMoE rule</span>
+          <div class="track"><i style="width:47%"></i></div>
+          <span class="bar-val">34.9% · 63.1 t/s</span>
+        </div>
+        <div class="bar-row">
+          <span class="bar-name">Fiddler rule</span>
+          <div class="track"><i style="width:51%"></i></div>
+          <span class="bar-val">38.0% · 60.8 t/s</span>
+        </div>
+      </div>
+      <p class="cap">Additive rules reach 72.1% GPU share and 78–183 expert transfers per decoding call, against 36–54 for the roofline model. More transfers, less throughput.</p>
+
+      <ul class="tight">
+        <li><b>Cost model on held-out runs:</b> −1.8% / −5.5% error (H100 decode / prefill), −3.8% / −0.9% (A6000).</li>
+        <li><b>Prefill is where baselines collapse:</b> 3.3 s vs 22.6 s (batch 30, KTransformers), 6.4 s vs 76.9 s (batch 360, HybriMoE).</li>
+        <li><b>Ablations:</b> CPU–GPU overlap 1.53–1.68× (A6000) / 1.56–1.66× (H100); GPU expert cache adds 11–21% on H100.</li>
+        <li><b>Kernel alone is modest:</b> 1.00–1.03× at batch 30/80, 2.20–2.33× in prefill — the headline is partition plus overlap.</li>
+        <li><b>Quality vs KTransformers unchanged:</b> AIME2024 pass@1 57.3% vs 57.3%; MTBench 95.0% vs 95.0% — see the edge card for the HybriMoE discrepancy.</li>
+      </ul>
+    </article>
+
+  </div>
+
+  <!-- ============ STRENGTHS / LIMITATIONS ============ -->
+  <section class="pair">
+
+    <article class="card str">
+      <div class="lab">Strengths</div>
+      <h2>What holds up <small>5 points</small></h2>
+      <ul class="tight">
+        <li><b>The motivating error is pinned numerically:</b> 328 ms predicted against 68.7 ms measured on the same ~200-expert fused call. Rare precision for a systems motivation.</li>
+        <li><b>The same-backend A/B is the right experiment:</b> swap only the decision rule inside one engine — kernels, cache, constants, pipeline fixed — and 1.80–2.70× follows.</li>
+        <li><b>Greedy optimality is defended, not asserted:</b> 128 random subsets, coldest-first, ID-order, one-swap perturbations, local search; best alternative improves ≤0.29%, below model error.</li>
+        <li><b>Frontier scale, honest attribution:</b> 671B and 1T models on two CPUs with genuinely different ISA support; the smaller A6000 gains are reported and explained.</li>
+        <li><b>Baseline hygiene:</b> Fiddler and HybriMoE rules are re-calibrated at startup with the authors' own CPU kernel, so the comparison is not a mis-calibration artifact.</li>
+      </ul>
+    </article>
+
+    <article class="card lim">
+      <div class="lab">Limitations</div>
+      <h2>Where the 4.40× stops <small>6 points</small></h2>
+      <ul class="tight">
+        <li><b>Offline throughput only.</b> No tail latency, fairness, or arrival process — nothing about SLO-bound serving.</li>
+        <li><b>Single node, single GPU.</b> No tensor-parallel or multi-node expert-parallel comparison, which is how 671B models are normally deployed.</li>
+        <li><b>Batch 30–600 only.</b> On A6000 at 256 tokens the edge narrows to 1.16×; the small-batch regime is untested.</li>
+        <li><b>Q4_K_M throughout.</b> No BF16 or FP8, and HybriMoE's Marlin-int4 GPU experts add a format confound to the quality table.</li>
+        <li><b>Calibration does not travel.</b> 6 min (H100) / 15 min (A6000) per server × model, and constants do not carry across the full batch range.</li>
+        <li><b>Missing baselines and an ISA dependency.</b> MoE-Balance and CoX-MoE (AMX co-execution) are never run; the AVX-512 kernel is unusable on the Zen 3 A6000 server.</li>
+      </ul>
+    </article>
+
+  </section>
+
+  <!-- ============ QUESTIONS ============ -->
+  <section class="card qs">
+    <div class="lab">Questions for further exploration</div>
+    <ol>
+      <li>Under multi-GPU tensor parallelism, does the fused-CPU-versus-transfer balance point still dominate, or collapse once NVLink replaces PCIe?</li>
+      <li>Would an AMX-enabled CPU branch (CoX-MoE) move m* materially — and how much of the 4.40× would survive on the EPYC 9654?</li>
+      <li>Can the 6-point AIME2024 gap favoring HybriMoE be settled with greedy decoding and 30 × 20 samples? Variance, or an accumulation-order effect on long reasoning chains?</li>
+      <li>Could an online refit or bandit-style adaptation remove the 6–15 min calibration without losing cost-model accuracy?</li>
+      <li>How do cache re-warming dynamics behave under bursty online batching, where routing shifts faster than the 0.9-decayed score adapts?</li>
+      <li>The 8-expert prefetch cap is asserted rather than swept — how sensitive is throughput at batch 600, where PCIe is already critical?</li>
+    </ol>
+  </section>
+
+  <footer class="foot">
+    <div><a href="./2611.40668.md">↗ Markdown source</a></div>
+    <div class="note">Not browser-verified, generated from source markdown.</div>
+  </footer>
+
+</div>
+</body>
+</html>

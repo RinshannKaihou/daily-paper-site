@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AlignKV — 90.6% exact span recovery under a 512-token KV budget</title>
+<style>
+  :root{
+    --paper:#f6f4ef;
+    --card:#fffdf9;
+    --ink:#17191d;
+    --ink2:#3c414a;
+    --mute:#6f747c;
+    --line:#dcd7cb;
+    --line2:#e8e4d9;
+    --accent:#1d5b8f;
+    --accent-soft:#eaf1f6;
+    --dark:#16181c;
+    --warn:#b9762c;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","Helvetica Neue","PingFang SC","Hiragino Sans GB","Microsoft YaHei",Roboto,Arial,sans-serif;
+    --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    margin:0;background:var(--paper);color:var(--ink);
+    font-family:var(--sans);line-height:1.55;
+    -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+  }
+  a{color:var(--ink);text-decoration-thickness:1px;text-underline-offset:3px}
+  a:hover{color:var(--accent)}
+
+  .back{
+    position:fixed;top:14px;left:14px;z-index:20;
+    background:var(--card);border:1px solid var(--line);border-radius:2px;
+    padding:.42rem .7rem;font-size:.76rem;letter-spacing:.03em;
+    color:var(--ink2);text-decoration:none;
+  }
+  .back:hover{border-color:var(--accent);color:var(--accent)}
+
+  .progress{position:fixed;top:0;left:0;right:0;height:2px;z-index:30;pointer-events:none}
+  #bar{display:block;height:100%;width:0;background:var(--accent);opacity:.85}
+
+  .wrap{max-width:min(95vw,1100px);margin:0 auto;padding:3.6rem 0 4rem}
+
+  /* ---------- HERO ---------- */
+  .hero{border-bottom:2px solid var(--ink);padding-bottom:1.6rem}
+  .kicker{
+    font-size:.7rem;letter-spacing:.17em;text-transform:uppercase;
+    color:var(--accent);font-weight:700;margin:0 0 1.15rem;
+  }
+  .kicker span{color:var(--mute);font-weight:500;letter-spacing:.1em}
+  h1{
+    margin:0;font-size:clamp(2rem,5.3vw,3.9rem);line-height:1.03;
+    letter-spacing:-.03em;font-weight:700;max-width:24ch;
+  }
+  .paper{margin:1.5rem 0 0;font-size:.94rem;line-height:1.45;max-width:62ch}
+  .paper a{font-weight:600}
+  .meta{
+    margin:.55rem 0 0;font-size:.76rem;color:var(--mute);
+    display:flex;flex-wrap:wrap;gap:.35rem .55rem;align-items:center;
+  }
+  .chip{
+    border:1px solid var(--line);border-radius:999px;padding:.1rem .55rem;
+    font-size:.68rem;color:var(--ink2);background:#efece3;letter-spacing:.01em;
+  }
+  .zh{
+    margin:1.1rem 0 0;font-size:.9rem;color:var(--ink2);line-height:1.85;
+    border-left:2px solid var(--line);padding-left:.75rem;max-width:60ch;
+  }
+
+  /* ---------- ASSET ROW ---------- */
+  .assets{display:grid;grid-template-columns:1.12fr 1fr 1.18fr;gap:1rem;margin-top:1.5rem}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:3px;padding:1.1rem 1.2rem 1.2rem}
+  .lbl{
+    margin:0 0 .7rem;font-size:.64rem;letter-spacing:.16em;
+    text-transform:uppercase;color:var(--mute);font-weight:700;
+  }
+  .metric .big{
+    margin:0;font-size:clamp(3.2rem,9vw,5.4rem);line-height:.82;
+    font-weight:700;letter-spacing:-.045em;color:var(--accent);
+    font-variant-numeric:tabular-nums;
+  }
+  .metric .unit{font-size:.36em;letter-spacing:-.02em;margin-left:.04em}
+  .metric .sub{margin:.8rem 0 0;font-size:.83rem;line-height:1.5;color:var(--ink2)}
+  .mini{
+    list-style:none;display:flex;flex-wrap:wrap;gap:.3rem 1rem;margin:.9rem 0 0;
+    padding:.75rem 0 0;border-top:1px solid var(--line2);
+    font-size:.7rem;color:var(--mute);
+  }
+  .mini b{color:var(--ink);font-variant-numeric:tabular-nums;font-weight:600}
+  .why p{margin:0;font-size:1.02rem;line-height:1.5;letter-spacing:-.005em}
+  .edge{background:var(--dark);border-color:var(--dark);color:#e7e4dd}
+  .edge{border-left:3px solid var(--warn)}
+  .edge .lbl{color:#c9a271}
+  .edge p{margin:0;font-size:.95rem;line-height:1.52;color:#e7e4dd}
+
+  /* ---------- BODY GRID ---------- */
+  .body{display:grid;grid-template-columns:repeat(12,1fr);gap:1rem;margin-top:1rem}
+  .span-5{grid-column:span 5}
+  .span-6{grid-column:span 6}
+  .span-7{grid-column:span 7}
+  .span-12{grid-column:span 12}
+
+  h2.sec{
+    margin:0 0 .15rem;font-size:1.03rem;letter-spacing:-.012em;
+    font-weight:650;line-height:1.3;
+  }
+  h2.sec + .sub2{margin:.2rem 0 .9rem;font-size:.75rem;color:var(--mute)}
+  p.body-txt{margin:.75rem 0 0;font-size:.87rem;line-height:1.62;color:var(--ink2)}
+  p.body-txt b{color:var(--ink)}
+
+  ol.flow{list-style:none;counter-reset:s;margin:.9rem 0 0;padding:0}
+  ol.flow li{
+    counter-increment:s;position:relative;padding-left:2.05rem;
+    margin-bottom:.72rem;font-size:.84rem;line-height:1.55;color:var(--ink2);
+  }
+  ol.flow li::before{
+    content:counter(s);position:absolute;left:0;top:.05rem;
+    width:1.35rem;height:1.35rem;border:1px solid var(--line);
+    border-radius:50%;display:grid;place-items:center;
+    font-size:.66rem;font-weight:700;color:var(--accent);
+    background:var(--accent-soft);font-variant-numeric:tabular-nums;
+  }
+  ol.flow li b{color:var(--ink);font-weight:600}
+  .trace{
+    margin-top:.35rem;padding:.6rem .7rem;background:#f2efe7;
+    border-left:2px solid var(--accent);font-size:.74rem;line-height:1.55;color:var(--ink2);
+  }
+  .trace b{color:var(--ink);font-variant-numeric:tabular-nums}
+
+  /* ---------- TABLES ---------- */
+  table{width:100%;border-collapse:collapse;font-size:.78rem;margin-top:.7rem}
+  caption{caption-side:top;text-align:left;font-size:.72rem;color:var(--mute);padding-bottom:.4rem}
+  th{
+    text-align:left;font-size:.6rem;letter-spacing:.11em;text-transform:uppercase;
+    color:var(--mute);font-weight:700;padding:.3rem .35rem;border-bottom:1px solid var(--ink);
+    white-space:nowrap;
+  }
+  td{
+    padding:.33rem .35rem;border-bottom:1px solid var(--line2);
+    vertical-align:middle;font-variant-numeric:tabular-nums;
+  }
+  td.num,th.num{text-align:right}
+  tr.ours td{background:var(--accent-soft);font-weight:600}
+  tr.ours td:first-child{box-shadow:inset 2px 0 0 var(--accent)}
+  td.who{font-size:.76rem}
+  .bar{display:block;height:5px;background:var(--accent);opacity:.42;border-radius:1px;min-width:1px}
+  tr.ours .bar{opacity:.9}
+  .sub-grid{display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin-top:1.1rem}
+  .sub-grid h3{
+    margin:0;font-size:.78rem;font-weight:700;letter-spacing:.01em;
+    padding-bottom:.3rem;border-bottom:1px solid var(--line);
+  }
+  .note{margin:.55rem 0 0;font-size:.67rem;line-height:1.45;color:var(--mute)}
+  .flagpx{color:var(--accent);font-weight:600}
+
+  /* ---------- ABLATION ---------- */
+  .abl{margin-top:.4rem;border-top:1px solid var(--line)}
+  .abl-row{
+    display:grid;grid-template-columns:1fr 5.6rem 4.6rem 3rem;
+    align-items:baseline;gap:.4rem;padding:.5rem .1rem;
+    border-bottom:1px solid var(--line2);font-size:.8rem;
+  }
+  .abl-row.hd{
+    font-size:.6rem;letter-spacing:.1em;text-transform:uppercase;
+    color:var(--mute);font-weight:700;padding:.35rem .1rem;
+  }
+  .abl-row span{font-variant-numeric:tabular-nums}
+  .abl-row .v1,.abl-row .v2{text-align:right;font-weight:600}
+  .abl-row .v3{text-align:right;color:var(--mute);font-size:.7rem}
+  .abl-row.hd span{text-align:right}
+  .abl-row.hd span:first-child{text-align:left}
+  .abl-row.pick{background:var(--accent-soft)}
+  .abl-row.pick .v1,.abl-row.pick .v2{color:var(--accent)}
+
+  /* ---------- COST ---------- */
+  .cost-grid{display:grid;grid-template-columns:1fr 1fr;gap:.55rem 1rem;margin-top:.9rem}
+  .ci{border-top:1px solid var(--line2);padding-top:.5rem}
+  .ci .k{font-size:.63rem;letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
+  .ci .v{font-size:.95rem;font-weight:650;font-variant-numeric:tabular-nums;line-height:1.35}
+  .ci .d{font-size:.7rem;color:var(--mute);line-height:1.4}
+  .neg{color:var(--warn)}
+  .pos{color:var(--accent)}
+
+  /* ---------- PANELS ---------- */
+  ul.pl{margin:.85rem 0 0;padding:0;list-style:none}
+  ul.pl li{
+    position:relative;padding-left:1rem;margin-bottom:.6rem;
+    font-size:.82rem;line-height:1.5;color:var(--ink2);
+  }
+  ul.pl li::before{
+    position:absolute;left:0;top:.02rem;font-weight:700;font-size:.85rem;
+  }
+  ul.good li::before{content:"+";color:var(--accent)}
+  ul.bad li::before{content:"\2013";color:var(--warn)}
+  ul.pl li b{color:var(--ink);font-weight:600}
+
+  /* ---------- QUESTIONS ---------- */
+  ol.qs{
+    margin:.9rem 0 0;padding-left:1.1rem;
+    columns:2;column-gap:2.2rem;
+  }
+  ol.qs li{
+    font-size:.81rem;line-height:1.52;color:var(--ink2);
+    margin-bottom:.65rem;break-inside:avoid;
+  }
+  ol.qs li b{color:var(--ink)}
+
+  /* ---------- FOOTER ---------- */
+  .ft{
+    margin-top:1.9rem;padding-top:1rem;border-top:1px solid var(--line);
+    display:flex;justify-content:space-between;align-items:baseline;
+    flex-wrap:wrap;gap:.6rem 1.2rem;font-size:.76rem;color:var(--mute);
+  }
+  .ft a{color:var(--ink2);font-weight:600}
+  .ft a:hover{color:var(--accent)}
+  .ft .prov{font-size:.68rem;max-width:56ch;line-height:1.45}
+
+  /* ---------- RESPONSIVE ---------- */
+  @media (max-width:980px){
+    .span-5,.span-6,.span-7{grid-column:span 12}
+    .assets{grid-template-columns:1fr}
+  }
+  @media (max-width:720px){
+    .wrap{max-width:95vw;padding:3.3rem 0 3rem}
+    .sub-grid{grid-template-columns:1fr}
+    .cost-grid{grid-template-columns:1fr}
+    ol.qs{columns:1}
+    h1{font-size:clamp(1.85rem,8.2vw,2.6rem);letter-spacing:-.025em}
+    td,th{padding-left:.2rem;padding-right:.2rem}
+    .abl-row{grid-template-columns:1fr 4.4rem 3.6rem 2.4rem;font-size:.74rem}
+    .back{font-size:.7rem;padding:.35rem .55rem}
+  }
+  @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<a class="back" href="./index.html">&#8617; Today&#39;s digest</a>
+<div class="progress" aria-hidden="true"><span id="bar"></span></div>
+
+<main class="wrap">
+
+  <header class="hero">
+    <p class="kicker">KV-cache compression &middot; reliability <span>&nbsp;/&nbsp; arXiv 2612.01782</span></p>
+    <h1>KV compression keeps the benchmark score and shreds the evidence underneath it.</h1>
+    <p class="paper">
+      <a href="https://arxiv.org/abs/2612.01782">AlignKV: Exact Evidence Recovery via Future-Use Distillation and Block-Aligned KV Selection</a>
+    </p>
+    <p class="meta">
+      <span>Shanchen Pang, Junyi Li, Chenhao Zhang, Xiaojian Liao, Meng Han</span>
+      <span>&middot;</span><span>2026-11-30</span>
+      <span class="chip">kv-cache</span>
+      <span class="chip">long-context</span>
+      <span class="chip">exact recall</span>
+      <span class="chip">token eviction</span>
+    </p>
+    <p class="zh">一句话：压缩压不住的是平均分，压碎的是逐字证据——「retention fragmentation」正是被长上下文基准掩盖的那层失败。</p>
+  </header>
+
+  <section class="assets" aria-label="Extracted assets">
+
+    <article class="card metric">
+      <p class="lbl">Key metric &mdash; exact span recovery</p>
+      <p class="big">90.6<span class="unit">%</span></p>
+      <p class="sub">116 of 128 verbatim UUID / Base64 payloads recovered from 32K prompts at a 512-token-per-head budget (Llama-3.1-8B-Instruct).</p>
+      <ul class="mini">
+        <li><b>19/128</b> matched heuristic</li>
+        <li><b>12/128</b> SnapKV</li>
+        <li><b>122/128</b> FullKV</li>
+      </ul>
+    </article>
+
+    <article class="card why">
+      <p class="lbl">Why this matters</p>
+      <p>A passing LongBench score does not mean the UUID, hash, or citation in your agent&#39;s context is still recoverable.</p>
+    </article>
+
+    <article class="card edge">
+      <p class="lbl">Critical edge</p>
+      <p>Both mechanisms in the title &mdash; future-use distillation and block alignment &mdash; fail to beat their token-level and span-label alternatives on Flag; what survives is a small NLL-fed scorer plus a selector.</p>
+    </article>
+
+  </section>
+
+  <section class="body" aria-label="Paper detail">
+
+    <article class="card span-5">
+      <h2 class="sec">Methodology</h2>
+      <p class="sub2">The failure first, then the fix.</p>
+      <p class="body-txt">
+        Verbatim recovery is <b>conjunctive</b>: one evicted token voids the whole string, while
+        position-wise top-k optimizes only marginal attention mass. At B=512 on Llama,
+        <b>13.3%</b> of 32,768 layer&ndash;head observations lose at least one target token, and
+        <b>65.4%</b> of those survivors break into &ge;2 disconnected intervals &mdash; the named
+        failure mode, <b>retention fragmentation</b>.
+      </p>
+      <ol class="flow">
+        <li><b>Offline supervision.</b> FullKV decode attention, averaged over the query heads mapped to each KV head, becomes a per-position block target. Equivalent continuations are group-balanced (&rho; = 0.25).</li>
+        <li><b>Scorer: 75,778 parameters.</b> 31 deterministic channels (recent attention, position / structure / prompt-NLL, random key projections, local stats) &rarr; 64 &rarr; four residual width-9 depthwise blocks; 33-token receptive field. No token IDs, labels, or answer metadata.</li>
+        <li><b>Block-level losses.</b> Forward KL on normalized block mass, class-balanced BCE on the top-63 blocks, a span-ranking hinge (&delta; = 0.5) &mdash; trained at the exact granularity the selector uses.</li>
+        <li><b>Head-adaptive budget.</b> Utility from the last min(32, N) queries &rarr; integer per-head budget, clipped, then a residual correction that restores the layer total exactly.</li>
+        <li><b>Anchor-protected selection.</b> Four sink + eight recent positions locked, longest block prefix that fits, then token-score filling &mdash; disjoint components, so cardinality is exact.</li>
+      </ol>
+      <div class="trace">
+        <b>Flag-in-Haystack</b> &mdash; 8 reversible encodings &times; 4 query forms &times; 4 carriers
+        (prose / code / table / log) = 128 examples, each hiding one fresh 256-bit payload in ~32K tokens,
+        insertion depth balanced over 8 levels. Scored by exact span recovery, no answer extraction:
+        a plausible-but-wrong string scores zero.
+      </div>
+    </article>
+
+    <article class="card span-7">
+      <h2 class="sec">Results</h2>
+      <p class="sub2">Exact recovery at B=512 &middot; Llama-3.1-8B-Instruct &middot; 32K prompts &middot; 128 examples</p>
+
+      <table>
+        <caption>Flag-in-Haystack exact span recovery (ESR) and full-output character accuracy</caption>
+        <thead>
+          <tr><th>Method</th><th class="num">ESR</th><th class="num">%</th><th class="num">Char acc.</th><th style="width:34%">Recovered</th></tr>
+        </thead>
+        <tbody>
+          <tr><td class="who">FullKV (uncompressed)</td><td class="num">122/128</td><td class="num">95.31</td><td class="num">81.36</td><td><span class="bar" style="width:95.3%"></span></td></tr>
+          <tr class="ours"><td class="who">AlignKV</td><td class="num">116/128</td><td class="num">90.62</td><td class="num">80.49</td><td><span class="bar" style="width:90.6%"></span></td></tr>
+          <tr><td class="who">ChunkKV</td><td class="num">26/128</td><td class="num">20.31</td><td class="num">&mdash;</td><td><span class="bar" style="width:20.3%"></span></td></tr>
+          <tr><td class="who">Matched heuristic (NLL removed)</td><td class="num">19/128</td><td class="num">14.84</td><td class="num">40.79</td><td><span class="bar" style="width:14.8%"></span></td></tr>
+          <tr><td class="who">R-KV</td><td class="num">18/128</td><td class="num">14.06</td><td class="num">&mdash;</td><td><span class="bar" style="width:14.1%"></span></td></tr>
+          <tr><td class="who">StreamingLLM</td><td class="num">16/128</td><td class="num">12.50</td><td class="num">&mdash;</td><td><span class="bar" style="width:12.5%"></span></td></tr>
+          <tr><td class="who">SnapKV</td><td class="num">12/128</td><td class="num">9.38</td><td class="num">&mdash;</td><td><span class="bar" style="width:9.4%"></span></td></tr>
+          <tr><td class="who">PyramidKV</td><td class="num">10/128</td><td class="num">7.81</td><td class="num">&mdash;</td><td><span class="bar" style="width:7.8%"></span></td></tr>
+          <tr><td class="who">H2O</td><td class="num">0/128</td><td class="num">0.00</td><td class="num">3.41</td><td><span class="bar" style="width:1%"></span></td></tr>
+        </tbody>
+      </table>
+      <p class="note">Every compressed method collapses; the informative comparison is the residual 6/128 gap to FullKV, not the 10&times; gap to the stripped-down control.</p>
+
+      <div class="sub-grid">
+        <div>
+          <h3>Budget to fetch one 43-char Base64 payload</h3>
+          <table>
+            <thead><tr><th>Method</th><th class="num">B</th><th class="num">vs AlignKV</th></tr></thead>
+            <tbody>
+              <tr class="ours"><td class="who">AlignKV</td><td class="num">128</td><td class="num">1&times;</td></tr>
+              <tr><td class="who">ChunkKV</td><td class="num">692</td><td class="num">5.4&times;</td></tr>
+              <tr><td class="who">Matched heuristic</td><td class="num">1,759</td><td class="num">13.7&times;</td></tr>
+              <tr><td class="who">SnapKV</td><td class="num">3,786</td><td class="num">29.6&times;</td></tr>
+              <tr><td class="who">PyramidKV</td><td class="num">4,284</td><td class="num">33.5&times;</td></tr>
+              <tr><td class="who">StreamingLLM</td><td class="num">12,839</td><td class="num">100.3&times;</td></tr>
+              <tr><td class="who">H2O</td><td class="num">30,783</td><td class="num">240.5&times;</td></tr>
+              <tr><td class="who">FullKV</td><td class="num">31,936</td><td class="num">&mdash;</td></tr>
+            </tbody>
+          </table>
+          <p class="note">Single-example diagnostic, not a swept minimum &mdash; the paper says so itself.</p>
+        </div>
+        <div>
+          <h3>Aggregate benchmarks: gain, parity, loss</h3>
+          <table>
+            <thead><tr><th>Method</th><th class="num">RULER-Test</th><th class="num">LongBench</th></tr></thead>
+            <tbody>
+              <tr class="ours"><td class="who">AlignKV</td><td class="num">84.89</td><td class="num">47.70</td></tr>
+              <tr><td class="who">R-KV</td><td class="num">76.03</td><td class="num">47.74</td></tr>
+              <tr><td class="who">Matched heuristic</td><td class="num">75.89</td><td class="num">47.82</td></tr>
+              <tr><td class="who">SnapKV</td><td class="num">72.22</td><td class="num">47.67</td></tr>
+              <tr><td class="who">FullKV</td><td class="num">94.61</td><td class="num">49.11</td></tr>
+            </tbody>
+          </table>
+          <p class="note">RULER: +12.67 over SnapKV, p = 2.0e-4 after Holm. LongBench: parity, p = 1 &mdash; no detectable difference among the four compressed methods.</p>
+        </div>
+      </div>
+
+      <p class="body-txt">
+        <b>How UUID-shaped the gain is:</b> drop the two UUID tasks and the 11-task RULER macro is
+        87.10 vs R-KV&#39;s 85.80 &mdash; about a third of the headline gap survives on ordinary tasks.
+        On MathHay&#39;s 602 reconstructed 32K questions, AlignKV solves <b>40/602</b>, below SnapKV&#39;s 42
+        and far below FullKV&#39;s 189.
+      </p>
+    </article>
+
+    <article class="card span-6">
+      <h2 class="sec">Where the gain actually comes from</h2>
+      <p class="sub2">The paper&#39;s most important negative result &mdash; sealed 352-example RULER diagnostic.</p>
+      <div class="abl">
+        <div class="abl-row hd"><span>Scorer inputs</span><span>RULER</span><span>Flag ESR</span><span></span></div>
+        <div class="abl-row"><span>All 31 channels</span><span class="v1">85.45</span><span class="v2">116/128</span><span class="v3">100%</span></div>
+        <div class="abl-row"><span>Minus the 5 prompt-NLL channels</span><span class="v1">83.05</span><span class="v2">55/128</span><span class="v3">47%</span></div>
+        <div class="abl-row pick"><span>Only the 5 NLL channels</span><span class="v1">45.97</span><span class="v2">105/128</span><span class="v3">91%</span></div>
+      </div>
+      <p class="body-txt">
+        A learned NLL-only scorer keeps <b>105 of 116</b> recoveries; summing standardized prompt NLL
+        inside width-8 blocks &mdash; a trivial baseline &mdash; gets 21/128. So the effect is a
+        <b>learned scoring stack fed NLL features</b>, not the distillation the title advertises.
+        Matched-update training shows <b>no Flag difference</b> between future-attention and span-label
+        targets across three seeds, and block-aligned losses show no consistent edge over token-level ones.
+      </p>
+    </article>
+
+    <article class="card span-6">
+      <h2 class="sec">Serving cost &mdash; both sides</h2>
+      <p class="sub2">One H100, B=512, 31,939-token prompt, 256 output tokens.</p>
+      <div class="cost-grid">
+        <div class="ci">
+          <div class="k">TTFT, single request</div>
+          <div class="v neg">2.730 s <span style="font-weight:400;font-size:.78rem">vs 2.070 s FullKV</span></div>
+          <div class="d">+32% regression &mdash; the method loses this case outright.</div>
+        </div>
+        <div class="ci">
+          <div class="k">Throughput, 8 streams / 256 out</div>
+          <div class="v pos">72.95 tok/s <span style="font-weight:400;font-size:.78rem">vs 58.66</span></div>
+          <div class="d">1.24&times; end-to-end; decode-only is 2.95&times; (338.8 vs 114.9).</div>
+        </div>
+        <div class="ci">
+          <div class="k">Peak process memory</div>
+          <div class="v pos">22.96 GiB <span style="font-weight:400;font-size:.78rem">vs 56.09</span></div>
+          <div class="d">&minus;59%. Valid prompt K/V: 64 MiB vs 3.90 GiB per request.</div>
+        </div>
+        <div class="ci">
+          <div class="k">16 streams</div>
+          <div class="v pos">77.73 tok/s</div>
+          <div class="d">FullKV OOMs at this concurrency; AlignKV completes.</div>
+        </div>
+      </div>
+      <p class="body-txt">
+        The end-to-end win only appears at <b>high concurrency and long outputs</b>; FullKV stays faster
+        for single requests and for 64-token outputs at every stream count tested. Zero-shot transfer is
+        the other cost: on Mistral-v0.2 the frozen Llama scorer recovers <b>56/128</b> against FullKV&#39;s
+        119/128, so each deployment owes a model-specific distillation pass &mdash; unbudgeted in TTFT.
+      </p>
+    </article>
+
+    <article class="card span-6">
+      <h2 class="sec">Strengths</h2>
+      <p class="sub2">What the paper earns.</p>
+      <ul class="pl good">
+        <li><b>The framing is the contribution.</b> "Aggregate score unchanged, verbatim evidence destroyed" is demonstrated, not asserted: SnapKV drops 1.44 LongBench points but falls from 122/128 to 12/128.</li>
+        <li><b>The matched control is the right experiment.</b> Allocation, anchors and selector held fixed, only the scoring signal swapped &mdash; a causal statement about where the gain lives.</li>
+        <li><b>Unusually honest ablation reporting.</b> The 21 / 105 / 116 decomposition and the flat future-attention-vs-span result are things most papers bury.</li>
+        <li><b>Cardinality is provably enforced.</b> Disjoint components (anchors &cup; prefix &cup; residual) plus an integer residual correction restore the layer budget exactly &mdash; with the caveat that cardinality is not a quality guarantee.</li>
+        <li><b>Cost reported including the bad news,</b> with the 1.24&times; end-to-end vs 2.95&times; decode-only split made explicit.</li>
+        <li><b>13.3% / 65.4%</b> is a reusable fragmentation statistic other compression work now has to answer.</li>
+      </ul>
+    </article>
+
+    <article class="card span-6">
+      <h2 class="sec">Limitations</h2>
+      <p class="sub2">What to discount before trusting the headline.</p>
+      <ul class="pl bad">
+        <li><b>One model carries the confirmatory claim.</b> Llama-3.1-8B-Instruct, B=512, 32K. On Qwen3 with retraining the ordering reverses on RULER-Test: 72.33 vs R-KV&#39;s 73.60.</li>
+        <li><b>The headline gap uses a deliberately weak control.</b> The 19/128 heuristic is the paper&#39;s own stripped-down ablation; published competitors sit at 10&ndash;26/128.</li>
+        <li><b>Two of three named components ablated down.</b> Future-use distillation and block-aligned supervision both fail to beat token-level / span-label alternatives on Flag.</li>
+        <li><b>Benchmark is self-constructed.</b> Flag-in-Haystack has no third-party validation, and a rule-based extractor retrieves 127/128 &mdash; bounding it as known-format span survival.</li>
+        <li><b>Shared lineage with evaluation.</b> Eleven RULER-Test tasks share a training family and FWE test rows come from the same seed-42 stream; the LongBench leave-out check was not repeated for RULER.</li>
+        <li><b>No sweep of q = 8, the anchor set, or target length.</b> The 33-token receptive field matches the 25&ndash;43-character targets &mdash; success may partly be the network seeing the whole payload at once.</li>
+      </ul>
+    </article>
+
+    <article class="card span-12">
+      <h2 class="sec">Questions for Further Exploration</h2>
+      <p class="sub2">The tests this paper leaves on the table.</p>
+      <ol class="qs">
+        <li><b>Block width q.</b> Every result uses q = 8. A sweep over q &isin; {2, 4, 8, 16} would show whether the method needs block alignment at all, or merely <i>some</i> contiguity.</li>
+        <li><b>Payload length.</b> Lengthen Flag targets from ~40 to 128 characters: does the scorer&#39;s advantage survive, or collapse to the heuristic&#39;s? The cleanest test of span learning vs payload-shape memorisation.</li>
+        <li><b>The residual 6/128.</b> Which layer&ndash;head pairs and which carriers fail (code 32/32 but table 25/32)? A per-carrier, per-depth failure analysis would be worth more than another benchmark.</li>
+        <li><b>The Qwen3 reversal.</b> Wins Flag 115/128 vs 0/128 yet loses RULER to R-KV. Task-mix artefact of retraining, or evidence that learned block scoring trades aggregate quality for exact recovery on some backbones?</li>
+        <li><b>Error propagation.</b> When a mid-context UUID is one character short, does the model emit a plausible-but-wrong identifier or refuse? For agentic tool arguments, "wrong credential" vs "abort" is the entire risk profile &mdash; unmeasured here.</li>
+        <li><b>Make it a checkbox.</b> The strongest practical suggestion &mdash; that aggregate benchmarks mask exact-recovery failure &mdash; deserves cross-method replication on published SnapKV / R-KV / PyramidKV checkpoints, not only on these reimplementations.</li>
+      </ol>
+    </article>
+
+  </section>
+
+  <footer class="ft">
+    <div>
+      <a href="./2612.01782.md">&#8599; Markdown source</a>
+      &nbsp;&middot;&nbsp;
+      <a href="https://arxiv.org/abs/2612.01782">arXiv:2612.01782</a>
+    </div>
+    <p class="prov">
+      Assets extracted from the source note; every figure above is quoted from its
+      Results &amp; Critical Assessment sections. Single-example diagnostics are labelled as such.
+    </p>
+  </footer>
+
+</main>
+
+<script>
+  (function () {
+    var bar = document.getElementById('bar');
+    if (!bar) return;
+    var raf = false;
+    function paint() {
+      var h = document.documentElement;
+      var max = h.scrollHeight - h.clientHeight;
+      var p = max > 0 ? (h.scrollTop || document.body.scrollTop) / max : 0;
+      bar.style.width = Math.min(100, Math.max(0, p * 100)).toFixed(2) + '%';
+      raf = false;
+    }
+    function onScroll() { if (!raf) { raf = true; requestAnimationFrame(paint); } }
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll, { passive: true });
+    paint();
+  })();
+</script>
+</body>
+</html>
