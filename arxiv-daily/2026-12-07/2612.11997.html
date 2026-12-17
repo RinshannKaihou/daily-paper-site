@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Compression Breaks Long Chain-of-Thought — 2612.11997 dashboard</title>
+<style>
+:root{
+  --bg:#f6f4ef;
+  --panel:#fffdf9;
+  --ink:#15181c;
+  --muted:#5c626b;
+  --rule:#e0dbd2;
+  --rule-strong:#c9c2b6;
+  --accent:#0c6c72;
+  --accent-soft:#e4f0ef;
+  --caution:#a63e1e;
+  --caution-soft:#faeee8;
+  --caution-rule:#e6c9b9;
+  --maxw:1100px;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","Helvetica Neue","Noto Sans","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+}
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0;background:var(--bg);color:var(--ink);
+  font-family:var(--sans);font-size:16.5px;line-height:1.62;
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline;text-underline-offset:2px}
+.wrap{width:min(95vw,var(--maxw));margin-inline:auto}
+.num{font-variant-numeric:tabular-nums}
+
+/* fixed back link */
+.back{
+  position:fixed;top:12px;left:12px;z-index:60;
+  background:var(--ink);color:var(--bg);
+  padding:6px 12px;border-radius:999px;
+  font-size:.76rem;font-weight:600;letter-spacing:.01em;
+  text-decoration:none;line-height:1.4;
+  box-shadow:0 1px 0 rgba(0,0,0,.08);
+}
+.back:hover{text-decoration:none;background:var(--accent)}
+
+/* ---------- hero ---------- */
+.hero{padding:74px 0 30px;border-bottom:1px solid var(--rule)}
+.kicker{
+  display:flex;align-items:center;gap:9px;
+  font-size:.7rem;font-weight:700;letter-spacing:.16em;text-transform:uppercase;
+  color:var(--accent);
+}
+.kicker::before{content:"";width:22px;height:2px;background:var(--accent);display:inline-block}
+h1.finding{
+  font-size:clamp(2.05rem,5.2vw,3.85rem);
+  font-weight:800;line-height:1.06;letter-spacing:-0.032em;
+  margin:14px 0 20px;max-width:19em;text-wrap:balance;
+}
+h1.finding .hl{color:var(--accent)}
+h1.finding .quiet{color:var(--muted)}
+.paper-title{font-size:.95rem;margin:0 0 6px;color:var(--muted);max-width:60em}
+.paper-title a{color:var(--ink);font-weight:600;border-bottom:1px solid var(--rule-strong)}
+.paper-title a:hover{color:var(--accent);border-color:var(--accent);text-decoration:none}
+.paper-title .ext{font-size:.8rem;color:var(--accent);white-space:nowrap}
+.meta{font-size:.8rem;color:var(--muted);display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;margin:0 0 12px}
+.meta .id{font-family:var(--mono);font-size:.76rem}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0;list-style:none}
+.chips li{
+  font-size:.72rem;line-height:1.5;padding:2px 10px;border-radius:999px;
+  border:1px solid var(--rule-strong);color:var(--muted);
+}
+.chips li:first-child{background:var(--accent-soft);border-color:transparent;color:var(--accent);font-weight:600}
+
+/* ---------- asset row ---------- */
+.asset-row{
+  display:grid;grid-template-columns:1.28fr 1fr 1fr;gap:14px;margin-top:26px;
+}
+.asset{
+  background:var(--panel);border:1px solid var(--rule);border-radius:12px;
+  padding:18px 20px 20px;display:flex;flex-direction:column;min-width:0;
+}
+.asset .tag{
+  font-size:.68rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase;
+  color:var(--muted);margin-bottom:10px;
+}
+.asset p{margin:0}
+/* metric */
+.asset-metric{border-top:3px solid var(--accent)}
+.asset-metric .tag{color:var(--accent)}
+.figure{
+  font-family:var(--mono);font-weight:800;letter-spacing:-0.05em;line-height:.94;
+  color:var(--accent);font-size:clamp(2.15rem,5.6vw,3.85rem);
+  display:flex;flex-wrap:wrap;align-items:baseline;gap:0 .18em;
+  margin:2px 0 12px;
+}
+.figure .arrow{font-size:.48em;font-weight:400;color:var(--muted);letter-spacing:0}
+.figure .to{color:var(--ink)}
+.metric-context{font-size:.86rem;color:var(--muted);line-height:1.5}
+.metric-context b{color:var(--ink);font-weight:600}
+.metric-foot{margin-top:10px;padding-top:10px;border-top:1px dashed var(--rule-strong);font-size:.82rem;line-height:1.5}
+.metric-foot b{font-family:var(--mono);color:var(--caution);font-weight:700}
+/* why */
+.asset-why .tag{color:var(--accent)}
+.why-text{font-size:1.06rem;line-height:1.45;font-weight:500;letter-spacing:-0.005em}
+/* critical edge */
+.asset-edge{background:var(--caution-soft);border-color:var(--caution-rule);border-left:4px solid var(--caution)}
+.asset-edge .tag{color:var(--caution)}
+.edge-text{font-size:.93rem;line-height:1.5}
+.edge-text b{font-family:var(--mono);font-weight:700;color:var(--caution)}
+
+/* ---------- body grid ---------- */
+.grid{display:grid;grid-template-columns:repeat(12,1fr);gap:16px;margin-top:22px}
+.card{
+  background:var(--panel);border:1px solid var(--rule);border-radius:12px;
+  padding:22px 24px 24px;min-width:0;
+}
+.card h2{
+  display:flex;align-items:baseline;gap:9px;flex-wrap:wrap;
+  font-size:.72rem;font-weight:700;letter-spacing:.15em;text-transform:uppercase;
+  color:var(--muted);margin:0 0 14px;
+}
+.card h2 .idx{font-family:var(--mono);color:var(--accent);letter-spacing:0;font-size:.74rem}
+h3.sub{
+  font-size:.7rem;font-weight:700;letter-spacing:.13em;text-transform:uppercase;
+  color:var(--ink);margin:20px 0 8px;
+}
+.lede{font-size:1rem;margin:0 0 14px;line-height:1.56}
+.lede b{font-weight:600}
+.small{font-size:.82rem;color:var(--muted);line-height:1.55}
+
+.results{grid-column:span 7}
+.method{grid-column:span 5}
+.deploy{grid-column:span 12}
+.pros{grid-column:span 6}
+.cons{grid-column:span 6}
+.questions{grid-column:span 12}
+
+/* tables */
+.tbl-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:2px 0 6px}
+table{width:100%;border-collapse:collapse;font-size:.86rem}
+caption{caption-side:top;text-align:left;font-size:.72rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:0 0 7px;font-weight:600}
+th{
+  text-align:left;font-size:.66rem;letter-spacing:.1em;text-transform:uppercase;
+  color:var(--muted);font-weight:700;padding:6px 8px;border-bottom:1px solid var(--rule-strong);
+  white-space:nowrap;
+}
+td{padding:8px 8px;border-bottom:1px solid var(--rule);vertical-align:top}
+td.f,th.f{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:.82rem;white-space:nowrap}
+tr.mark td{background:#edf5f4;font-weight:600}
+tr.mark td.f{color:var(--ink)}
+td.bad{color:var(--caution);font-weight:700}
+td.good{color:var(--accent);font-weight:700}
+.tbl-note{font-size:.78rem;color:var(--muted);margin:6px 0 0;line-height:1.5}
+
+/* probe tiles */
+.probes{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:6px 0 4px}
+.probe{border:1px dashed var(--rule-strong);border-radius:9px;padding:10px 12px 11px;background:#fbfaf6}
+.probe b{display:block;font-family:var(--mono);font-weight:800;letter-spacing:-0.03em;font-size:clamp(1.25rem,2.3vw,1.62rem);line-height:1.1;color:var(--ink);margin-bottom:4px;font-variant-numeric:tabular-nums}
+.probe span{display:block;font-size:.77rem;color:var(--muted);line-height:1.45}
+
+/* mechanism callout */
+.mech{
+  margin-top:18px;border-left:3px solid var(--accent);background:#f1f7f6;
+  border-radius:0 9px 9px 0;padding:12px 16px 13px;
+}
+.mech h4{margin:0 0 5px;font-size:.8rem;letter-spacing:.02em;font-weight:700}
+.mech p{margin:0;font-size:.86rem;line-height:1.55}
+.mech b{font-family:var(--mono);font-weight:700;color:var(--accent)}
+
+/* methodology flow */
+ol.steps{list-style:none;margin:0;padding:0;counter-reset:step}
+ol.steps li{
+  counter-increment:step;position:relative;padding-left:32px;margin:0 0 12px;
+  font-size:.88rem;line-height:1.55;
+}
+ol.steps li:last-child{margin-bottom:0}
+ol.steps li::before{
+  content:counter(step);position:absolute;left:0;top:.14em;
+  width:21px;height:21px;border-radius:6px;background:var(--accent-soft);color:var(--accent);
+  font-family:var(--mono);font-size:.7rem;font-weight:700;line-height:21px;text-align:center;
+}
+ol.steps b{font-weight:600}
+.eq{
+  font-family:var(--mono);font-size:.88rem;background:#f1f7f6;border:1px solid #d3e4e3;
+  border-radius:8px;padding:9px 12px;margin:6px 0 8px;color:var(--ink);
+  display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;justify-content:space-between;
+}
+.eq .legend{font-family:var(--sans);font-size:.74rem;color:var(--muted);letter-spacing:.01em}
+.eq i{font-style:normal;color:var(--accent);font-weight:700}
+
+/* deployment pins */
+.deploy{border-top:3px solid var(--accent)}
+.pins{display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:20px}
+.pin{border-left:1px solid var(--rule);padding-left:18px;min-width:0}
+.pin:first-child{border-left:0;padding-left:0}
+.pin .ptag{
+  display:inline-block;font-size:.66rem;font-weight:700;letter-spacing:.13em;text-transform:uppercase;
+  color:var(--accent);background:var(--accent-soft);border-radius:5px;padding:2px 8px;margin-bottom:9px;
+}
+.pin h4{margin:0 0 8px;font-size:1rem;font-weight:700;line-height:1.35;letter-spacing:-0.01em}
+.pin p{margin:0 0 8px;font-size:.86rem;line-height:1.55}
+.pin ul{margin:0;padding-left:17px;font-size:.86rem;line-height:1.55}
+.pin li{margin-bottom:5px}
+.pin b{font-family:var(--mono);font-weight:700;font-variant-numeric:tabular-nums}
+.pin b.ok{color:var(--accent)}
+.pin b.warn{color:var(--caution)}
+.rule-line{
+  font-family:var(--mono);font-size:.9rem;font-weight:700;color:var(--ink);
+  background:#edf5f4;border-radius:7px;padding:7px 10px;margin-bottom:9px;display:inline-block;
+}
+
+/* strengths / limitations lists */
+ul.pts{list-style:none;margin:0;padding:0}
+ul.pts li{position:relative;padding-left:20px;margin-bottom:9px;font-size:.88rem;line-height:1.55}
+ul.pts li:last-child{margin-bottom:0}
+ul.pts li::before{content:"";position:absolute;left:2px;top:.62em;width:7px;height:7px;border-radius:2px;background:var(--accent)}
+.cons{border-left:4px solid var(--caution);background:#fdf6f1}
+.cons ul.pts li::before{background:var(--caution)}
+.cons h2 .idx{color:var(--caution)}
+ul.pts li b{font-family:var(--mono);font-weight:700;font-variant-numeric:tabular-nums}
+
+/* questions */
+.q-list{list-style:none;margin:0;padding:0;columns:2;column-gap:34px}
+.q-list li{
+  break-inside:avoid;margin:0 0 11px;padding-left:22px;position:relative;
+  font-size:.87rem;line-height:1.52;
+}
+.q-list li:last-child{margin-bottom:0}
+.q-list li::before{
+  content:"?";position:absolute;left:0;top:.05em;width:15px;height:15px;border-radius:50%;
+  border:1px solid var(--accent);color:var(--accent);font-family:var(--mono);
+  font-size:.62rem;font-weight:700;line-height:16px;text-align:center;
+}
+
+/* footer */
+footer{padding:8px 0 54px}
+.foot{
+  display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;
+  border-top:2px solid var(--ink);padding-top:18px;
+}
+.src-link{
+  display:inline-flex;align-items:center;gap:7px;
+  font-size:.9rem;font-weight:700;color:var(--ink);
+  border:1px solid var(--rule-strong);border-radius:8px;padding:9px 14px;background:var(--panel);
+}
+.src-link:hover{border-color:var(--accent);color:var(--accent);text-decoration:none}
+.foot-note{font-size:.76rem;color:var(--muted);max-width:38em;line-height:1.5}
+
+@media (max-width:960px){
+  .asset-row{grid-template-columns:1fr 1fr}
+  .asset-metric{grid-column:span 2}
+  .pins{grid-template-columns:1fr 1fr}
+  .pin:nth-child(3){grid-column:span 2;border-left:0;padding-left:0;border-top:1px solid var(--rule);padding-top:14px}
+}
+@media (max-width:860px){
+  .results,.method,.pros,.cons{grid-column:span 12}
+}
+@media (max-width:720px){
+  body{font-size:16px}
+  .hero{padding-top:64px}
+  .asset-row{grid-template-columns:1fr}
+  .asset-metric{grid-column:auto}
+  .probes{grid-template-columns:1fr}
+  .pins{grid-template-columns:1fr}
+  .pin,.pin:nth-child(3){grid-column:auto;border-left:0;padding-left:0;border-top:1px solid var(--rule);padding-top:14px}
+  .pin:first-child{border-top:0;padding-top:0}
+  .q-list{columns:1}
+  .card{padding:18px 18px 20px}
+  .figure{font-size:clamp(2rem,12vw,3rem)}
+}
+</style>
+</head>
+<body>
+
+<a class="back" href="./index.html">↩ Today's digest</a>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="kicker">Paper dashboard · diagnostic study · cs.CL</div>
+
+    <h1 class="finding">
+      Heavy compression breaks long reasoning by <span class="hl">trapping models in loops</span><span class="quiet">, not by making them answer wrong.</span>
+    </h1>
+
+    <p class="paper-title">
+      <a href="https://arxiv.org/abs/2612.11997" target="_blank" rel="noopener">How Compression Breaks Long Chain-of-Thought: Collapse, Dilation and Non-Termination</a>
+      <span class="ext">↗ arXiv</span>
+    </p>
+    <p class="meta">
+      <span class="author">Beatriz Almeida Felicio · Universidade Federal de Goiás (UFG), Brazil</span>
+      <span>7 Dec 2026</span>
+      <span class="id">arXiv:2612.11997v1 [cs.CL]</span>
+    </p>
+    <ul class="chips" aria-label="Topics">
+      <li>reasoning models</li>
+      <li>post-training quantization</li>
+      <li>non-termination</li>
+      <li>pruning</li>
+      <li>compression failure modes</li>
+    </ul>
+
+    <section class="asset-row" aria-label="Extracted assets">
+      <article class="asset asset-metric">
+        <div class="tag">Key metric</div>
+        <div class="figure num" aria-label="0.934 to 0.181"><span class="from">0.934</span><span class="arrow" aria-hidden="true">→</span><span class="to">0.181</span></div>
+        <p class="metric-context">Qwen3-4B accuracy on <b>MATH-500</b> (16k-token budget): dense → <b>RTN-W3</b> (3-bit weights).</p>
+        <p class="metric-foot">Truncation before an answer climbs <b>0.045 → 0.774</b>; <b>92%</b> of those traces are token-level periodic loops.</p>
+      </article>
+
+      <article class="asset asset-why">
+        <div class="tag">Why this matters</div>
+        <p class="why-text">If you serve quantized or pruned reasoning models, this maps when compression makes them loop forever — and a training-free fix.</p>
+      </article>
+
+      <article class="asset asset-edge">
+        <div class="tag">Critical edge</div>
+        <p class="edge-text">The main grid's 512-token calibration overstates 3-bit GPTQ damage by <b>+0.148</b>, and GPTQ-W3 is mostly dilated, not stuck: its non-termination falls sharply by 32k.</p>
+      </article>
+    </section>
+  </div>
+</header>
+
+<main class="wrap grid">
+
+  <!-- 01 RESULTS -->
+  <section class="card results" aria-labelledby="h-results">
+    <h2 id="h-results"><span class="idx">01</span> What actually breaks</h2>
+    <p class="lede">Dense Qwen3-4B answers 0.934 of MATH-500 and stops. Under 3-bit weights the dominant failure is not a wrong number — it is a process that <b>never emits an answer</b>. Across 84 variant × task cells, the rise in non-termination survives Holm correction in <b>48 of 49 severe</b> (3-bit / 50% sparse) combinations and tracks accuracy loss (Spearman 0.92).</p>
+
+    <div class="tbl-wrap">
+      <table>
+        <caption>Qwen3-4B · MATH-500 · 300 problems, 4 samples, 16k-token budget</caption>
+        <thead>
+          <tr>
+            <th scope="col">Variant</th>
+            <th scope="col" class="f">Accuracy</th>
+            <th scope="col" class="f">Truncated</th>
+            <th scope="col">Error profile</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Dense (bf16)</strong></td>
+            <td class="f good">0.934</td>
+            <td class="f">0.045</td>
+            <td class="small">—</td>
+          </tr>
+          <tr class="mark">
+            <td>RTN-W3</td>
+            <td class="f bad">0.181</td>
+            <td class="f bad">0.774</td>
+            <td class="small">92% of truncations are periodic loops</td>
+          </tr>
+          <tr>
+            <td>Wanda-50%</td>
+            <td class="f bad">0.427</td>
+            <td class="f">0.509</td>
+            <td class="small">loop-dominated</td>
+          </tr>
+          <tr>
+            <td>GPTQ-W3</td>
+            <td class="f">0.575</td>
+            <td class="f">0.380</td>
+            <td class="small">only 5% loops; 85% long non-looping “dilation” traces</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="tbl-note">Same pattern beyond MATH-500: on HumanEval, Qwen3-4B drops 0.944 → 0.030 (RTN-W3), 0.133 (Wanda-50%), 0.387 (GPTQ-W3); on LiveCodeBench 0.411 → 0.000 / 0.091. Real llama.cpp Q2_K kernels track the simulation (0.792 real vs 0.778 simulated); IQ1_S yields 0.000 accuracy with 0.999 non-termination. SparseGPT-50% is at least as damaging as Wanda-50% (0.229, 0.724 non-terminating); 2:4 sparsity hits 0.000 / 1.000.</p>
+
+    <h3 class="sub">Probes that rule out the cheap explanations</h3>
+    <div class="probes">
+      <div class="probe">
+        <b>16 / 1,508</b>
+        <span>loops that end when the budget is doubled to 32k (23 extended variants); dense non-termination falls to ≤1.1%. More budget is not the fix.</span>
+      </div>
+      <div class="probe">
+        <b>20%</b>
+        <span>median share of accuracy loss recovered by forcing an answer at 16k (range 1–43%, 12 severe combinations; RTN-W3 0.181 → 0.292). “Just make it stop” is not the fix either.</span>
+      </div>
+      <div class="probe">
+        <b>0.723</b>
+        <span>GPTQ-W3 on Qwen3-4B after recalibrating on 2,048-token sequences (up from 0.575) — yet non-termination still sits +0.152 above its dense parent.</span>
+      </div>
+    </div>
+
+    <div class="mech">
+      <h4>Mechanism — earlier entry into loops, not stronger self-reinforcement</h4>
+      <p>Compressed models barely differ from dense in how much each added copy of a span raises the next copy's probability (−0.08 to +0.03). What changes is the entry point: from identical pre-loop prefixes, pruned models loop at <b>10×</b> dense odds [5.5, 19] and 3-bit models at <b>2.3×</b> [1.6, 3.5]. On unselected dense prefixes, RTN-W3 starts looping in <b>22%</b> [17, 27] of continuations where dense never loops at all.</p>
+    </div>
+  </section>
+
+  <!-- 02 METHODOLOGY -->
+  <section class="card method" aria-labelledby="h-method">
+    <h2 id="h-method"><span class="idx">02</span> How it was measured</h2>
+    <ol class="steps">
+      <li><b>Grid.</b> Six reasoning models (Qwen3-1.7B/4B/8B/14B, DeepSeek-R1-Distill-Llama-8B, Phi-4-mini-reasoning) × five tasks (MATH-500, GPQA-Diamond, BBH, HumanEval, LiveCodeBench) = <b>84</b> compressed-variant × task cells.</li>
+      <li><b>Compressors.</b> RTN (W8/W4/W3), GPTQ (W4/W3), Wanda 30–50%, SparseGPT 50% and 2:4, rotated GPTQ-W3, AWQ-W4. “Severe” is fixed a priori as 3-bit or 50% sparsity.</li>
+      <li><b>Two-parameter failure law.</b> Accuracy is fitted across 24 budgets (512–16,384 tokens) for 51 variants:
+        <div class="eq"><span>acc<sub>Q</sub>(b) = <i>α</i> · acc<sub>D</sub>(b / <i>κ</i>)</span><span class="legend">α small → collapse · κ ≠ 1 → dilation</span></div>
+        Median RMSE 0.007 (max 0.025). Non-termination is split into <b>loops</b> (last 2,048 tokens match a ≤1024-token shift on ≥90% of positions) vs long non-looping traces.</li>
+      <li><b>Causal probes.</b> Extend truncated traces to 32k under the same sampler; force an answer with the end-of-thinking marker; continue from identical pre-loop prefixes (dense vs compressed); replay a causal loop detector (checks every 256 tokens from 3,072).</li>
+      <li><b>Statistics and honesty.</b> 4 samples per problem (T=0.6), paired bootstrap CIs over problems (2,000 resamples), Holm correction and sign-flip permutation tests over all 84 cells; a time-stamped pre-registration whose held-out prediction is reported as <em>failed</em>. ~410 H100 GPU-hours; llama.cpp and vLLM kernels checked against simulation.</li>
+    </ol>
+  </section>
+
+  <!-- 03 DEPLOYMENT RECIPE -->
+  <section class="card deploy" aria-labelledby="h-deploy">
+    <h2 id="h-deploy"><span class="idx">03</span> If you serve compressed reasoning models — no retraining required</h2>
+    <div class="pins">
+      <div class="pin">
+        <span class="ptag">Equal weight memory</span>
+        <h4>A calibrated 4-bit of the next-larger model beats a smaller dense one.</h4>
+        <div class="rule-line">4-bit larger ≈ smaller dense — and 21–38% lighter</div>
+        <div class="tbl-wrap">
+          <table>
+            <thead>
+              <tr><th scope="col">Compressed</th><th scope="col" class="f">Acc</th><th scope="col" class="f">Weights</th><th scope="col">Dense rival</th><th scope="col" class="f">Acc</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Qwen3-4B AWQ-W4</td><td class="f good">0.929</td><td class="f">2.7 GB</td><td>Qwen3-1.7B</td><td class="f">0.892</td></tr>
+              <tr><td>Qwen3-32B RTN-W4</td><td class="f good">0.958</td><td class="f">19.7 GB</td><td>Qwen3-14B</td><td class="f">0.953</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="small" style="margin-top:8px">Accuracy loss ≤0.015 (weight memory only). Every 3-bit variant is less accurate than the comparable dense model and spends <b>9–174%</b> more tokens per query.</p>
+      </div>
+
+      <div class="pin">
+        <span class="ptag">Calibration &amp; precision traps</span>
+        <h4>Two quiet multipliers of compression damage.</h4>
+        <ul>
+          <li><b>Short calibration hurts 3-bit GPTQ:</b> 512 → 2,048-token calibration lifts Qwen3-4B MATH <b>0.575 → 0.723</b> (+0.148), yet non-termination remains +0.152 above the dense parent.</li>
+          <li><b>Uncalibrated FP8 KV cache</b> leaves the dense model untouched (+0.009) but costs GPTQ-W3 <b>−0.081</b> and Wanda-50% <b>−0.052</b> accuracy; FP8 weights+activations do not.</li>
+        </ul>
+      </div>
+
+      <div class="pin">
+        <span class="ptag">Causal loop detector</span>
+        <h4>Close the reasoning the moment a loop is detected.</h4>
+        <div class="rule-line">29–64% fewer tokens · loss ≤ 0.003</div>
+        <ul>
+          <li>Across <b>67</b> dense/compressed combinations accuracy never falls significantly (worst −0.003).</li>
+          <li>Loop-dominated compressors (RTN-W3, Wanda-50%) <b>gain +0.042 to +0.167</b> accuracy while emitting 29–64% fewer tokens.</li>
+          <li>False positives ≤2.9% of traces; one check costs 1.9 ms CPU vs 0.7–1.8 s to generate 256 tokens.</li>
+          <li>Decoder tweaks (repetition penalty 1.1, temperature 1.0) help only partially and never close the gap.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04 STRENGTHS -->
+  <section class="card pros" aria-labelledby="h-pros">
+    <h2 id="h-pros"><span class="idx">04</span> Strengths</h2>
+    <ul class="pts">
+      <li><b>Clean operational definitions</b> — loop, long trace, non-termination, collapse, dilation — tied to a fitted two-parameter law with reported error (median RMSE 0.007, max 0.025).</li>
+      <li><b>Independent causal probes:</b> budget extension, forced answers, identical-prefix continuations, outcome-independent prefix sampling fixed in code before the run.</li>
+      <li><b>Statistical care above the norm:</b> paired bootstrap, Holm correction, permutation tests, and a pre-registered held-out prediction reported as failed.</li>
+      <li><b>Breadth checks that answer skeptics:</b> SparseGPT-50%, 2:4, rotated GPTQ-W3, AWQ-W4 real kernels, four llama.cpp GGUF formats, vLLM FP8, code benchmarks, Qwen3-32B.</li>
+      <li><b>Honest negatives:</b> calibration-length effect, FP8-KV interaction, dilation-vs-loop split, and the explicit caveat that “no significant loss” is not equivalence.</li>
+      <li><b>Actionable, training-free guidance</b> with numbers for every claim.</li>
+    </ul>
+  </section>
+
+  <!-- 05 LIMITATIONS -->
+  <section class="card cons" aria-labelledby="h-cons">
+    <h2 id="h-cons"><span class="idx">05</span> Limitations</h2>
+    <ul class="pts">
+      <li><b>Uneven coverage:</b> Phi-4-mini and R1-Llama-8B on MATH only; GPQA/BBH/code only on Qwen3; budgets beyond <b>32k</b> untested, and 16k is half the length recommended for Qwen3.</li>
+      <li><b>Severity label not pre-registered</b> and misclassifies variants: Qwen3-1.7B collapses already at 4-bit; 50% sparsity on Qwen3-32B behaves mild.</li>
+      <li><b>Early exit evaluated offline</b> on recorded traces with one untuned detector setting; no live serving or throughput measurement; weight memory is computed, KV cache excluded.</li>
+      <li><b>Main grid runs one 512-token calibration per configuration</b> (overstating GPTQ-W3 by +0.148) and mostly a single sampler.</li>
+      <li><b>No public artifact link;</b> several tables are “available from the author on request”.</li>
+      <li><b>Mechanistic scope:</b> the internal cause of loops is not identified, and GPTQ-W3's dilation is described, not explained.</li>
+    </ul>
+  </section>
+
+  <!-- 06 QUESTIONS -->
+  <section class="card questions" aria-labelledby="h-q">
+    <h2 id="h-q"><span class="idx">06</span> Questions for further exploration</h2>
+    <ul class="q-list">
+      <li>Does the loop-vs-dilation split hold at frontier scale (70B+, MoE) and for FP4/NF4 formats, or is it an artifact of the 1.7B–14B families?</li>
+      <li>What internal state makes GPTQ-W3 “fail to conclude” without loops — attention-sink drift, outlier channels, or activation-norm rescaling?</li>
+      <li>Does calibration on a model's own reasoning traces, or QAT on self-generated trajectories, prevent entry into loops or only delay it?</li>
+      <li>How does the loop detector's cost–benefit change in a live vLLM serving loop versus a repetition penalty or self-consistency baseline?</li>
+      <li>Does “calibrated 4-bit larger ≈ smaller dense” survive once KV-cache memory, batch size and throughput enter the budget at 16k+ tokens?</li>
+    </ul>
+  </section>
+
+</main>
+
+<footer class="wrap">
+  <div class="foot">
+    <a class="src-link" href="./2612.11997.md">↗ Markdown source</a>
+    <p class="foot-note">Figures and quotations are as reported in the paper's own summary (2612.11997.md). Not browser-verified: static HTML compiled from source markdown.</p>
+  </div>
+</footer>
+
+</body>
+</html>

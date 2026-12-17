@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Practical Implications of Softmax and Cross-Entropy Numerical Issues — Dashboard</title>
+<meta name="description" content="Dashboard for arXiv:2612.21198 — Barron et al.'s softmax/cross-entropy fix moves real training no more than GPU hardware nondeterminism, plus a zero-sum projection for FlashAttention-2 backward.">
+<style>
+  :root{
+    --bg:#f5f4ef;
+    --card:#fffefa;
+    --ink:#181a19;
+    --ink-soft:#3b413f;
+    --muted:#646d69;
+    --line:#dfe0d8;
+    --line-soft:#eeece3;
+    --accent:#0e6b66;
+    --accent-ink:#0a4f4b;
+    --accent-soft:#e6f2ef;
+    --accent-line:#c2ded8;
+    --caution:#a3322b;
+    --caution-soft:#fffaf9;
+    --caution-line:#ecd3cf;
+    --radius:14px;
+    --shadow:0 1px 2px rgba(24,26,25,.05), 0 6px 20px -12px rgba(24,26,25,.18);
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0;
+    background:var(--bg);
+    color:var(--ink);
+    font-family:ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+    line-height:1.6;
+    -webkit-font-smoothing:antialiased;
+    text-rendering:optimizeLegibility;
+  }
+  a{color:var(--accent-ink);text-decoration-thickness:1px;text-underline-offset:2px}
+  a:hover{color:var(--accent)}
+
+  /* Fixed top-left nav */
+  .back{
+    position:fixed;top:14px;left:14px;z-index:20;
+    display:inline-flex;align-items:center;gap:6px;
+    background:var(--card);border:1px solid var(--line);
+    border-radius:999px;padding:7px 14px;
+    font-size:.8rem;font-weight:600;color:var(--ink);
+    text-decoration:none;box-shadow:var(--shadow);
+    transition:border-color .15s,color .15s;
+  }
+  .back:hover{border-color:var(--accent);color:var(--accent-ink)}
+
+  .wrap{width:min(95vw,1100px);margin:0 auto;padding:66px 0 54px}
+
+  /* ---------- HERO ---------- */
+  .hero{padding:6px 0 24px;border-bottom:1px solid var(--line);margin-bottom:24px}
+  .kicker{
+    margin:0 0 12px;font-size:.74rem;font-weight:700;
+    letter-spacing:.14em;text-transform:uppercase;color:var(--accent-ink);
+  }
+  .finding{
+    margin:0 0 18px;
+    font-size:clamp(2rem,4.5vw,3.4rem);
+    line-height:1.06;letter-spacing:-.022em;font-weight:820;
+    text-wrap:balance;
+  }
+  .finding .hl{color:var(--accent-ink)}
+  .paper-title{margin:0 0 6px;font-size:1rem;font-weight:600;line-height:1.45}
+  .paper-title a{color:var(--ink);text-decoration:none;border-bottom:1.5px solid var(--accent-line)}
+  .paper-title a:hover{color:var(--accent-ink);border-bottom-color:var(--accent)}
+  .meta{margin:0 0 12px;font-size:.85rem;color:var(--muted);display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
+  .meta .dot{color:#b3b7ad}
+  .chips{display:flex;flex-wrap:wrap;gap:7px}
+  .chip{
+    font-size:.74rem;font-weight:650;color:var(--accent-ink);
+    background:var(--accent-soft);border:1px solid var(--accent-line);
+    border-radius:999px;padding:3px 10px;line-height:1.5;
+  }
+
+  /* ---------- ASSET ROW ---------- */
+  .assets{display:grid;grid-template-columns:1.25fr 1fr 1fr;gap:16px;margin-bottom:24px}
+  .card{
+    background:var(--card);border:1px solid var(--line);
+    border-radius:var(--radius);padding:20px 22px;box-shadow:var(--shadow);
+  }
+  .label{
+    margin:0 0 10px;font-size:.7rem;font-weight:700;
+    letter-spacing:.13em;text-transform:uppercase;color:var(--muted);
+  }
+  .metric{border-top:3px solid var(--accent)}
+  .metric .num{
+    margin:0;font-size:clamp(2.4rem,5.2vw,3.9rem);line-height:.95;
+    font-weight:850;letter-spacing:-.035em;color:var(--accent-ink);
+    font-variant-numeric:tabular-nums;
+  }
+  .metric .ctx{margin:10px 0 0;font-size:.86rem;line-height:1.45;color:var(--ink-soft)}
+  .metric .ctx b{color:var(--ink);font-weight:700}
+  .metric .sub{margin:8px 0 0;font-size:.78rem;color:var(--muted);font-variant-numeric:tabular-nums;line-height:1.45}
+  .metric .sub s{color:var(--muted)}
+
+  .why{border-top:3px solid #c6c3b4}
+  .why .body{margin:0;font-size:1rem;line-height:1.48;font-weight:550;color:var(--ink)}
+  .why .zh{margin:10px 0 0;font-size:.8rem;line-height:1.75;color:var(--muted)}
+
+  .edge{border-top:3px solid var(--caution);border-color:var(--caution-line);border-top-color:var(--caution);background:var(--caution-soft)}
+  .edge .label{color:var(--caution)}
+  .edge .body{margin:0;font-size:.92rem;line-height:1.52;color:#5a2420;font-weight:500}
+  .edge .body b{color:var(--caution);font-weight:700}
+
+  /* ---------- BODY GRID ---------- */
+  .body-grid{display:grid;grid-template-columns:repeat(12,1fr);gap:16px;margin-bottom:16px}
+  .method{grid-column:span 5}
+  .results{grid-column:span 7}
+  .strengths,.limits{grid-column:span 6}
+  .questions{grid-column:span 12}
+
+  h2{
+    margin:0 0 12px;font-size:1.06rem;line-height:1.3;letter-spacing:-.01em;
+    font-weight:750;display:flex;align-items:center;gap:8px;
+  }
+  h2 .glyph{color:var(--accent);font-size:.85em}
+  .limits h2 .glyph{color:var(--caution)}
+
+  /* Flow pills */
+  .flow{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:0 0 14px}
+  .step{
+    font-size:.73rem;font-weight:700;color:var(--accent-ink);
+    background:var(--accent-soft);border:1px solid var(--accent-line);
+    border-radius:8px;padding:3px 8px;white-space:nowrap;line-height:1.5;
+  }
+  .step.key{background:var(--accent);color:#fff;border-color:var(--accent)}
+  .arr{color:#a5a99e;font-size:.78rem;font-weight:700}
+
+  .method ul{margin:0;padding-left:1.05em;font-size:.86rem;color:var(--ink-soft);line-height:1.52}
+  .method li{margin-bottom:7px;padding-left:2px}
+  .method li:last-child{margin-bottom:0}
+  .method strong{color:var(--ink);font-weight:700}
+  .method code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.82em;color:var(--accent-ink)}
+
+  /* C1-C4 condition strip */
+  .conds{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0 14px}
+  .cond{
+    border:1px solid var(--accent-line);border-radius:9px;padding:8px 10px;
+    background:var(--accent-soft);font-size:.76rem;line-height:1.4;color:var(--ink-soft);
+  }
+  .cond b{display:block;font-size:.68rem;letter-spacing:.09em;color:var(--accent-ink);font-weight:800;margin-bottom:2px}
+  .cond.help{background:var(--card);border-style:dashed}
+
+  /* Results table */
+  .table-wrap{overflow-x:auto;margin:0 0 14px;border-radius:8px}
+  table{width:100%;border-collapse:collapse;font-size:.84rem;font-variant-numeric:tabular-nums}
+  th{
+    text-align:right;font-size:.68rem;letter-spacing:.07em;text-transform:uppercase;
+    color:var(--muted);font-weight:700;padding:6px 8px;border-bottom:1.5px solid var(--line);white-space:nowrap;
+  }
+  th:first-child,td:first-child{text-align:left}
+  td{padding:6px 8px;border-bottom:1px solid var(--line-soft);text-align:right;color:var(--ink-soft);white-space:nowrap}
+  td:first-child{white-space:normal}
+  tr.row-std td{font-weight:750;color:var(--ink);border-bottom:1.5px solid var(--line);border-top:1.5px solid var(--line)}
+  tr.row-corr td{color:var(--accent-ink);font-weight:700}
+  td.pos{color:var(--accent-ink);font-weight:700}
+  .table-cap{margin:0 0 14px;font-size:.76rem;color:var(--muted);line-height:1.45}
+  .table-cap b{color:var(--ink-soft);font-weight:700}
+
+  .stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px}
+  .stat{border-left:2px solid var(--accent-line);padding-left:10px}
+  .stat b{display:block;font-size:.9rem;font-weight:750;color:var(--ink);font-variant-numeric:tabular-nums;letter-spacing:-.01em;line-height:1.3}
+  .stat span{display:block;font-size:.77rem;line-height:1.42;color:var(--muted);margin-top:2px}
+  .stat.warn{border-left-color:var(--caution-line)}
+  .stat.warn b{color:var(--caution)}
+
+  /* Strengths / Limitations panels */
+  .panel{position:relative}
+  .pill-list{list-style:none;margin:0;padding:0;font-size:.86rem;line-height:1.5;color:var(--ink-soft)}
+  .pill-list li{position:relative;padding-left:20px;margin-bottom:7px}
+  .pill-list li:last-child{margin-bottom:0}
+  .pill-list li::before{position:absolute;left:2px;top:0;font-weight:800}
+  .strengths .pill-list li::before{content:"+";color:var(--accent)}
+  .limits .pill-list li::before{content:"−";color:var(--caution)}
+  .limits{background:#fffdfc;border-color:var(--caution-line)}
+  .pill-list strong{color:var(--ink);font-weight:700}
+
+  /* Questions */
+  .questions ol{
+    margin:0;padding-left:1.15em;font-size:.85rem;line-height:1.5;color:var(--ink-soft);
+    columns:2;column-gap:30px;
+  }
+  .questions li{margin-bottom:7px;break-inside:avoid}
+  .questions li::marker{color:var(--accent);font-weight:700}
+
+  footer{
+    margin-top:22px;padding-top:16px;border-top:1px solid var(--line);
+    display:flex;flex-wrap:wrap;gap:8px 20px;justify-content:space-between;align-items:center;
+    font-size:.83rem;color:var(--muted);
+  }
+  footer a{font-weight:600;color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent-line)}
+  footer a:hover{color:var(--accent-ink);border-bottom-color:var(--accent)}
+  footer .src{font-variant-numeric:tabular-nums}
+
+  /* Progressive reveal, JS-gated so no-JS keeps everything visible */
+  [data-reveal].reveal{opacity:0;transform:translateY(10px);transition:opacity .45s ease,transform .45s ease}
+  [data-reveal].reveal.in{opacity:1;transform:none}
+  @media (prefers-reduced-motion:reduce){
+    html{scroll-behavior:auto}
+    [data-reveal].reveal{opacity:1;transform:none;transition:none}
+  }
+
+  /* ---------- RESPONSIVE ---------- */
+  @media (max-width:900px){
+    .body-grid > *{grid-column:span 12}
+    .assets{grid-template-columns:1fr 1fr}
+    .metric{grid-column:span 2}
+  }
+  @media (max-width:720px){
+    .wrap{padding:62px 0 40px;width:min(93vw,1100px)}
+    .assets{grid-template-columns:1fr}
+    .metric{grid-column:span 1}
+    .card{padding:17px 17px}
+    .stats{grid-template-columns:1fr}
+    .questions ol{columns:1}
+    .conds{grid-template-columns:1fr}
+    .finding{font-size:clamp(1.75rem,8vw,2.4rem)}
+    table{font-size:.79rem}
+    th,td{padding:5px 6px}
+  }
+</style>
+</head>
+<body>
+
+<a class="back" href="./index.html">↩ Today's digest</a>
+
+<main class="wrap">
+
+  <!-- ================= HERO ================= -->
+  <header class="hero">
+    <p class="kicker">Key Finding · Numerical Precision · Mixed-Precision Training</p>
+    <h1 class="finding">A celebrated softmax/cross-entropy rounding fix is <span class="hl">drowned out by hardware nondeterminism</span> in real training.</h1>
+    <p class="paper-title">
+      <a href="https://arxiv.org/abs/2612.21198" target="_blank" rel="noopener">Practical Implications of Softmax and Cross-Entropy Numerical Issues</a>
+    </p>
+    <p class="meta">
+      <span>Chang Sun, Haiyang Wang</span>
+      <span class="dot">·</span>
+      <span>California Institute of Technology</span>
+      <span class="dot">·</span>
+      <span>2026-12-07</span>
+      <span class="dot">·</span>
+      <span>arXiv:2612.21198</span>
+    </p>
+    <div class="chips" aria-label="Topics">
+      <span class="chip">numerical precision</span>
+      <span class="chip">softmax / cross-entropy</span>
+      <span class="chip">mixed-precision training</span>
+      <span class="chip">floating-point rounding</span>
+      <span class="chip">FlashAttention-2 backward</span>
+    </div>
+  </header>
+
+  <!-- ================= ASSET ROW ================= -->
+  <section class="assets" aria-label="Extracted assets">
+
+    <article class="card metric">
+      <p class="label">Headline metric · collapse cliff</p>
+      <p class="num">15.36–15.99</p>
+      <p class="ctx">Logit margin at which the target gradient rounds to zero in <b>PyTorch CUDA, torch.compile and Liger</b> — not the BF16 cliff of <b>5.55</b>, because standard GPU losses already accumulate the LSE in FP32 (<span style="font-family:ui-monospace,Menlo,monospace;font-size:.92em">p_acc = 24</span>; ideal 24 ln 2 ≈ 16.6).</p>
+      <p class="sub">Target-excluded fix keeps nonzero gradients beyond <b>m<sub>y</sub> &gt; 46</b> · residual σ<sub>loss</sub> ≈ 4 orders below BF16 rounding noise</p>
+    </article>
+
+    <article class="card why">
+      <p class="label">Why this matters</p>
+      <p class="body">Tells you when a numerical-loss fix actually changes training — and when it is lost in GPU noise — plus a reusable FlashAttention-2 gradient correction.</p>
+      <p class="zh">把「softmax/交叉熵修正何时才真正生效」拆成四条可证伪的条件，并用受控诊断和最高 8B 的实验给出否证；顺带贡献了可直接复用的 FA2 零和梯度投影。</p>
+    </article>
+
+    <article class="card edge">
+      <p class="label">Critical edge</p>
+      <p class="body">The regimes where the fix actually bites are <b>contrived</b> — dropout-off 256-image subsets, exact z<sub>S</sub> = z<sub>T</sub> distillation on reused N=16 batches — and the &ldquo;only if&rdquo; necessity of (C1)–(C4) is <b>argued, not proven</b>; FP8/FP4 is untested.</p>
+    </article>
+
+  </section>
+
+  <!-- ================= BODY GRID ================= -->
+  <section class="body-grid" aria-label="Dashboard body">
+
+    <article class="card method" data-reveal>
+      <h2><span class="glyph">⚙</span>Methodology</h2>
+      <div class="flow" aria-label="Research pipeline">
+        <span class="step">1 · Analytic bounds</span><span class="arr">→</span>
+        <span class="step">2 · Controlled diagnostics</span><span class="arr">→</span>
+        <span class="step">3 · LM-scale checks</span><span class="arr">→</span>
+        <span class="step key">4 · FA2 zero-sum kernel</span>
+      </div>
+      <ul>
+        <li><strong>Analytic:</strong> hard-target collapse cliff <code>c_p = p ln 2</code> (Prop. 1), batch gradient-mass-loss bound <code>μ_loss ≲ φ/(1−φ)·2<sup>−p_acc</sup></code> (Prop. 2), Adam Fisher-nullspace amplification (Prop. 3). <code>std-τ</code> = max-shifted CE, <code>corr-τ</code> = target-excluded/expm1 CE in precision τ ∈ {BF16, FP32, FP64}.</li>
+        <li><strong>Controlled diagnostics:</strong> MNIST ConvNet (1.2M params; dropout × weight decay × 60,000 vs 256 images); 2-layer tanh distillation (156 params; N=16 reused vs fresh batches; SGD vs Adam); <code>a+b mod 113</code> grokking (λ, ε, margin cap m*, label smoothing α, K ambiguous rows).</li>
+        <li><strong>LM-scale validation:</strong> cloned-AdamW relative step shift <code>R_t</code> on four warm checkpoints (Qwen3-1.7B/8B, Gemma-2-2B, Tülu-3 8B) + a memorized control, calibrated against a repeat-run CUDA-nondeterminism floor and a PyTorch-vs-explicit-std-FP32 reduction-order floor; T=1 distillation; Two-Hop GPT-2 (300k steps, FP16 AMP); 5-seed Qwen3-1.7B GSM8K SFT; Tülu-3 8B DPO (norm / sum).</li>
+        <li><strong>FA2 backward:</strong> rank-one residual <code>ρ_i = Σ_j D̃_ij</code> biases dQ<sub>i</sub> along K̄<sub>i</sub>; tile-local zero-sum projection <code>D̃'_ij = D̃_ij − λ_i P̃'_ij</code>, <code>λ_i = ρ_i/m_i</code>, weighted by the sech² cap derivative under logit softcapping; forward pass and HBM traffic unchanged.</li>
+      </ul>
+      <div class="conds" aria-label="Four conditions C1 to C4">
+        <div class="cond"><b>C1 · CROSS THE CLIFF</b>Logit margin exceeds the accumulator cliff c_acc = p_acc ln 2 (or logits coincide within 1 ULP).</div>
+        <div class="cond"><b>C2 · NO O(1) MASK</b>No O(1)-gradient mechanism (soft tokens, dropout, label smoothing) hides the O(2<sup>−p_acc</sup>) residual.</div>
+        <div class="cond"><b>C3 · OPTIMIZER AMPLIFIES</b>Adam amplifies residuals along flat / Fisher-nullspace directions when ln(1/ε) &gt; c_acc.</div>
+        <div class="cond help"><b>C4 · RULE-BOUND TARGET</b>Target is a deterministic noiseless rule, so infinite margins are optimal — only then does the move <em>help</em>.</div>
+      </div>
+    </article>
+
+    <article class="card results" data-reveal>
+      <h2><span class="glyph">▦</span>Results beyond the headline</h2>
+      <div class="table-wrap">
+        <table>
+          <caption style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">First logit margin m_y at which the target gradient rounds to zero, BF16 inputs, V = 256,000</caption>
+          <thead>
+            <tr><th>Cross-entropy implementation</th><th>Collapse margin m<sub>y</sub></th><th>vs. ideal cliff</th></tr>
+          </thead>
+          <tbody>
+            <tr class="row-std"><td>Unpromoted std-BF16 / PyTorch CPU</td><td>5.55</td><td>= 8 ln 2 ≈ 5.55</td></tr>
+            <tr><td>Liger fused cross-entropy</td><td>15.36</td><td class="pos">+9.81 vs. BF16</td></tr>
+            <tr><td>torch.compile online softmax</td><td>15.49</td><td class="pos">+9.94 vs. BF16</td></tr>
+            <tr><td>Explicit std-FP32</td><td>15.74</td><td class="pos">+10.19 vs. BF16</td></tr>
+            <tr><td>PyTorch CUDA F.cross_entropy</td><td>15.99</td><td class="pos">+10.44 vs. BF16</td></tr>
+            <tr class="row-corr"><td>corr-BF16 / corr-FP32 (target-excluded)</td><td>&gt; 46</td><td>nonzero target grad.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="table-cap">The active cliff is set by the reduction accumulator (FP32, ideal 24 ln 2 ≈ 16.6), not logit storage — ~10 margin units after the unpromoted baseline.</p>
+      <div class="stats">
+        <div class="stat"><b>R<sub>t</sub> ≈ 10<sup>−3</sup>–10<sup>−1</sup></b><span>corr-FP32 vs std-FP32 cloned-AdamW step shift on all 4 warm checkpoints — no larger than merely swapping PyTorch CUDA loss for an explicit std-FP32 loss; both sit on the hardware-nondeterminism floor.</span></div>
+        <div class="stat"><b>μ<sub>loss</sub> ≤ 10<sup>−3</sup>–10<sup>−2</sup></b><span>Real batches with φ up to ~0.75 (Tülu-3-8B, Gemma-2-2B, Qwen3-1.7B/8B, dropout-on MNIST) stay inside or below the bound under FP32 accumulation; only dropout-free subset memorization rises above it.</span></div>
+        <div class="stat"><b>ΔNLL ∋ 0 (1 SEM)</b><span>5-seed Qwen3-1.7B GSM8K 2-epoch SFT, corr−std includes zero for FP32 and BF16; Two-Hop GPT-2 matches at ~0.99 test / ~1.00 atomic accuracy over 300k steps.</span></div>
+        <div class="stat"><b>T=1 KD: no sub-ULP regime</b><span>Qwen3 8B→1.7B and Tülu-3 DPO→SFT logits keep finite divergence far above 1 ULP, so corrected KL₁ sits on the BF16 reduction-order floor.</span></div>
+        <div class="stat"><b>PPL diagnostic</b><span>Batch PPL 1.2–1.6 on GSM8K and ~2.9 on Tülu-3 at warm checkpoints; only the memorized control reaches PPL ≈ 1 + 4×10<sup>−6</sup>, where collapsed tokens dominate.</span></div>
+        <div class="stat"><b>FA2 · S ∈ [337, 787]</b><span>Zero-sum projection gives the lowest dQ / dK relative ℓ₂ error against FP64 across four pretrained architectures — nearest the output-rounding floor — beating promoted-D matmul and exact Δ<sub>i</sub>; B200 at S ∈ {2k, 4k}: two extra tile GEMMs, one O(BHS<sub>q</sub>) buffer, forward unchanged.</span></div>
+        <div class="stat warn"><b>K &gt; 25 of 113² rows reverses the gain</b><span>On modular addition (3-layer MLP, λ=0, f=0.70) appended uniform-target rows make corr-FP32 worse than std-FP32; α=0.01 label smoothing restores full accuracy.</span></div>
+        <div class="stat warn"><b>Fix can hurt: 60-epoch memorization</b><span>On a fixed 256-problem GSM8K subset under unpromoted std-BF16, the precision cliff acts as an implicit margin cap and gives <em>lower</em> held-out NLL than corr-BF16.</span></div>
+      </div>
+    </article>
+
+    <article class="card strengths panel" data-reveal>
+      <h2><span class="glyph">▲</span>Strengths</h2>
+      <ul class="pill-list">
+        <li><strong>Falsifiable conditions:</strong> (C1)–(C4) with closed-form thresholds <code style="font-family:ui-monospace,Menlo,monospace;font-size:.9em">c_acc = p_acc ln 2</code> instead of vague precision hand-waving, each isolated in a controlled system before scale validation.</li>
+        <li><strong>Excellent experimental hygiene:</strong> paired seeds, repeat-run nondeterminism floors, and a PyTorch-vs-explicit-std-FP32 reduction-order control, so null effects are bounded rather than underpowered.</li>
+        <li><strong>Useful reframing:</strong> the practically relevant cliff is accumulator precision p_acc (measured 15.36–15.99), a concrete fact for anyone reasoning about mixed-precision loss kernels.</li>
+        <li><strong>Mechanistic reconciliation:</strong> the gradient mass-loss bound and the PPL diagnostic explain why large collapsed-token fractions in real batches are harmless.</li>
+        <li><strong>Honest negative reporting:</strong> corr-BF16 loses to std-BF16 on 60-epoch subset memorization; label smoothing and ambiguous rows reverse the modular-arithmetic advantage.</li>
+        <li><strong>Reusable kernel mechanism:</strong> the FA2 zero-sum projection cancels both the Δ<sub>i</sub> bias and the D<sub>ij</sub> rounding row-sum, handles logit softcapping, and leaves the forward pass untouched.</li>
+      </ul>
+    </article>
+
+    <article class="card limits panel" data-reveal>
+      <h2><span class="glyph">▼</span>Limitations</h2>
+      <ul class="pill-list">
+        <li><strong>Necessity is argued, not proven:</strong> the abstract's &ldquo;likely only if&rdquo; concedes there is no necessity theorem; the positive regimes are contrived (dropout-off 256-image subset with λ=0; exact z<sub>S</sub> = z<sub>T</sub> on reused N=16 batches; noiseless modular arithmetic).</li>
+        <li><strong>Scope is BF16/FP16 + FP32 accumulators:</strong> sub-8-bit FP8/FP4 training — where accumulator cliffs sit much closer to realistic margins — is explicitly left to future work.</li>
+        <li><strong>8B evidence is thin:</strong> for 8B models only a single cloned-AdamW step shift R<sub>t</sub> is measured (DPO step-shift only); multi-step training evidence lives at 1.7B–2B.</li>
+        <li><strong>Softmax Cancellation under-covered:</strong> the soft-target defect is illustrated only by a 156-parameter synthetic student; LM-scale KD pairs never enter the sub-ULP regime.</li>
+        <li><strong>FA2 payoff unestablished:</strong> only isolated layer-level dQ/dK error and kernel runtime on one NVIDIA B200 at S ∈ {2k, 4k}; no end-to-end training gain is tested.</li>
+        <li><strong>Reproducibility gaps:</strong> no code/artifact link; small seed counts (5 seeds on GSM8K SFT, single MNIST/synthetic model); conclusions rest partly on hand-injected artifacts (K uniform-target rows) and a platform-dependent nondeterminism baseline.</li>
+      </ul>
+    </article>
+
+    <article class="card questions" data-reveal>
+      <h2><span class="glyph">?</span>Questions for further exploration</h2>
+      <ol>
+        <li>Under FP8/FP4 training with lower-precision LSE accumulation, do (C1)–(C3) become violated in practice, and does the corr-vs-std margin re-emerge at realistic logit margins?</li>
+        <li>Does the FA2 zero-sum projection translate into measurable end-to-end gains in FP8/FP4, or in asynchronous RL with mismatched rollout and trainer engines?</li>
+        <li>How does the C4 reversal threshold scale — is K &gt; 25 an artifact of the 113² modular-addition task, and what is the analogous noisy-label fraction for natural reasoning or preference data?</li>
+        <li>In the 60-epoch GSM8K memorization regime where std-BF16 wins on held-out NLL, is the precision cliff acting as an implicit margin cap — and can an explicit margin cap reproduce the benefit?</li>
+        <li>Why does the measured FP32 collapse cliff (15.36–15.99) sit consistently below the ideal 24 ln 2 ≈ 16.6 — logit summation order, or exponent underflow in the reducer?</li>
+        <li>Would the zero-sum projection generalize to vocab-sharded tensor-parallel cross-entropy and FlashAttention-3's async low-precision pipeline, and what is its overhead at S ≥ 8k?</li>
+      </ol>
+    </article>
+
+  </section>
+
+  <footer>
+    <span class="src">arXiv:2612.21198v1 · cs.LG · 13 Dec 2026</span>
+    <span>
+      <a href="https://arxiv.org/abs/2612.21198" target="_blank" rel="noopener">↗ arXiv abstract</a>
+      &nbsp;·&nbsp;
+      <a href="./2612.21198.md">↗ Markdown source</a>
+    </span>
+  </footer>
+
+</main>
+
+<script>
+(function(){
+  var els = document.querySelectorAll('[data-reveal]');
+  if (!els.length) return;
+  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduce || !('IntersectionObserver' in window)) return;
+  var io = new IntersectionObserver(function(entries){
+    entries.forEach(function(e){
+      if (e.isIntersecting){ e.target.classList.add('in'); io.unobserve(e.target); }
+    });
+  }, { rootMargin: '0px 0px -8% 0px', threshold: 0.05 });
+  els.forEach(function(el){ el.classList.add('reveal'); io.observe(el); });
+})();
+</script>
+</body>
+</html>

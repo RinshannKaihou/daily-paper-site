@@ -1,0 +1,662 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2612.12933 · Poisson-Kernel Attention Init — shallow MoE experts stop starving</title>
+<style>
+  :root{
+    --ink:#17191d;
+    --ink-2:#3c4550;
+    --ink-3:#6e7782;
+    --line:#ded9cf;
+    --line-2:#c3bcae;
+    --paper:#f6f4ef;
+    --card:#fffdf9;
+    --accent:#1d4e89;
+    --accent-ink:#12365f;
+    --accent-soft:#e4edf7;
+    --edge:#a8432a;
+    --edge-ink:#7f2f1c;
+    --edge-soft:#fbeee9;
+    --edge-line:#e3b6a6;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC","Source Han Sans SC",sans-serif;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    margin:0;
+    background:var(--paper);
+    color:var(--ink);
+    font-family:var(--sans);
+    font-size:16px;
+    line-height:1.68;
+    -webkit-font-smoothing:antialiased;
+  }
+  .num{font-variant-numeric:tabular-nums}
+  a{color:var(--accent-ink);text-decoration:none;border-bottom:1px solid rgba(29,78,137,.38)}
+  a:hover{border-bottom-color:var(--accent)}
+
+  /* ---------- fixed nav ---------- */
+  .topnav{
+    position:fixed;top:14px;left:14px;z-index:50;
+    font-size:12.5px;letter-spacing:.02em;
+    background:var(--paper);
+    border:1px solid var(--line-2);
+    border-radius:3px;
+    padding:6px 11px;
+  }
+  .topnav a{border-bottom:none;color:var(--ink-2)}
+  .topnav a:hover{color:var(--accent)}
+
+  .wrap{width:min(95vw,1100px);margin:0 auto;padding:0 0 64px}
+
+  /* ---------- hero ---------- */
+  .hero{padding:68px 0 24px;border-bottom:2px solid var(--ink)}
+  .kicker{
+    margin:0 0 18px;
+    font-size:11px;letter-spacing:.16em;text-transform:uppercase;
+    color:var(--ink-3);
+  }
+  .kicker b{color:var(--accent);font-weight:600}
+  .finding{
+    margin:0 0 26px;
+    font-size:clamp(1.85rem,4.7vw,3.5rem);
+    line-height:1.13;
+    letter-spacing:-.022em;
+    font-weight:680;
+    max-width:29ch;
+  }
+  .finding .mark{
+    color:var(--accent);
+    box-shadow:inset 0 -0.2em 0 var(--accent-soft);
+  }
+  .hero-meta{display:flex;flex-wrap:wrap;gap:8px 22px;align-items:baseline}
+  .paper-title{
+    font-size:.98rem;font-weight:600;color:var(--ink);
+    border-bottom:1px solid var(--line-2);
+    max-width:62ch;
+  }
+  .paper-title:hover{border-bottom-color:var(--accent);color:var(--accent-ink)}
+  .hero-meta .sub{font-size:12.5px;color:var(--ink-3);letter-spacing:.01em}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 0}
+  .chip{
+    font-size:11px;letter-spacing:.05em;text-transform:uppercase;
+    color:var(--ink-2);
+    border:1px solid var(--line-2);
+    border-radius:2px;
+    padding:2.5px 7px;
+    background:var(--card);
+  }
+  .chip.hot{background:var(--accent);border-color:var(--accent);color:#fff}
+
+  /* ---------- asset row ---------- */
+  .assets{
+    display:grid;
+    grid-template-columns:1.14fr 1fr 1.12fr;
+    gap:18px;
+    margin:22px 0 30px;
+    align-items:stretch;
+  }
+  .asset{
+    background:var(--card);
+    border:1px solid var(--line);
+    border-radius:4px;
+    padding:18px 20px 16px;
+    display:flex;flex-direction:column;
+    min-width:0;
+  }
+  .asset-label{
+    margin:0 0 10px;
+    font-size:10.5px;letter-spacing:.15em;text-transform:uppercase;
+    color:var(--ink-3);font-weight:600;
+  }
+  .asset .big{
+    margin:0 0 8px;
+    font-size:clamp(2.5rem,6.2vw,4.4rem);
+    line-height:.95;
+    font-weight:720;
+    letter-spacing:-.045em;
+    color:var(--accent);
+    font-variant-numeric:tabular-nums;
+  }
+  .asset .big .unit{
+    font-size:.3em;font-weight:600;letter-spacing:.01em;
+    color:var(--ink-2);margin-left:.28em;
+  }
+  .asset-lead{
+    margin:0 0 8px;
+    font-size:1.06rem;line-height:1.45;font-weight:640;letter-spacing:-.006em;
+  }
+  .asset-text{margin:0;font-size:13.5px;line-height:1.58;color:var(--ink-2)}
+  .asset-text b{color:var(--ink);font-weight:640}
+  .mini-stats{
+    margin:10px 0 0;padding-top:8px;border-top:1px dashed var(--line);
+    font-size:11.5px;line-height:1.55;color:var(--ink-2);
+    font-variant-numeric:tabular-nums;
+  }
+  .asset.why{border-top:3px solid var(--accent)}
+  .asset.why .asset-lead{color:var(--accent-ink)}
+  .asset.edge{
+    background:var(--edge-soft);
+    border:1px solid var(--edge-line);
+    border-top:3px solid var(--edge);
+  }
+  .asset.edge .asset-label{color:var(--edge-ink)}
+  .asset.edge .asset-lead{color:var(--edge-ink)}
+  .asset.edge .asset-text{color:#5b3327}
+  .asset.edge .asset-text b{color:var(--edge-ink)}
+
+  /* ---------- body grid ---------- */
+  .grid{
+    display:grid;
+    grid-template-columns:repeat(12,minmax(0,1fr));
+    gap:18px;
+    align-items:start;
+    grid-template-areas:
+      "method method method method method results results results results results results results"
+      "strengths strengths strengths strengths strengths strengths limits limits limits limits limits limits"
+      "questions questions questions questions questions questions questions questions cred cred cred cred";
+  }
+  .card{
+    background:var(--card);
+    border:1px solid var(--line);
+    border-radius:4px;
+    padding:22px 24px 20px;
+    min-width:0;
+  }
+  .method{grid-area:method}
+  .results{grid-area:results}
+  .strengths{grid-area:strengths}
+  .limits{grid-area:limits}
+  .questions{grid-area:questions}
+  .cred{grid-area:cred}
+  .card h2{
+    margin:0 0 14px;
+    font-size:.8rem;letter-spacing:.14em;text-transform:uppercase;
+    font-weight:700;color:var(--ink);
+    display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;
+  }
+  .card h2 .h2-sub{
+    font-size:11.5px;letter-spacing:.02em;text-transform:none;
+    font-weight:500;color:var(--ink-3);
+  }
+  .card h3{
+    margin:20px 0 8px;
+    font-size:12px;letter-spacing:.09em;text-transform:uppercase;
+    color:var(--ink-3);font-weight:650;
+  }
+  .card h3:first-of-type{margin-top:2px}
+
+  /* ---------- tables ---------- */
+  .tblwrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .tbl{width:100%;border-collapse:collapse;font-size:13.5px;line-height:1.4}
+  .tbl caption{
+    caption-side:bottom;
+    text-align:left;
+    padding-top:8px;
+    font-size:12px;color:var(--ink-3);line-height:1.5;
+  }
+  .tbl th{
+    text-align:right;
+    font-size:10.5px;letter-spacing:.07em;text-transform:uppercase;
+    font-weight:650;color:var(--ink-3);
+    padding:0 0 6px 10px;
+    border-bottom:1px solid var(--line-2);
+    white-space:nowrap;
+    vertical-align:bottom;
+  }
+  .tbl th:first-child{text-align:left;padding-left:0}
+  .tbl td{
+    padding:7px 0 7px 10px;
+    border-bottom:1px solid var(--line);
+    text-align:right;
+    font-variant-numeric:tabular-nums;
+    white-space:nowrap;
+  }
+  .tbl td:first-child{text-align:left;padding-left:0;white-space:normal}
+  .tbl tr:last-child td{border-bottom:none}
+  .tbl .row-win td{background:var(--accent-soft);font-weight:680;color:var(--accent-ink)}
+  .tbl .row-win td:first-child{padding-left:8px;border-left:3px solid var(--accent)}
+  .tbl .row-tie td{color:var(--edge-ink);font-weight:640}
+  .tbl .row-tie td:first-child{padding-left:8px;border-left:3px solid var(--edge)}
+  .tbl .warn{color:var(--edge-ink);font-weight:650}
+  .tbl .delta{color:var(--accent);font-weight:650}
+  .tbl .note{font-size:12px;color:var(--ink-3);font-weight:400;white-space:normal}
+
+  /* ---------- bars ---------- */
+  .bars{margin:4px 0 6px;display:grid;gap:9px}
+  .barrow{display:grid;grid-template-columns:124px 1fr 92px;gap:10px;align-items:center;font-size:12.5px}
+  .barlabel{color:var(--ink-2);font-weight:600;line-height:1.3}
+  .barlabel em{display:block;font-style:normal;font-weight:400;font-size:11px;color:var(--ink-3)}
+  .track{height:11px;background:#ece8e0;border-radius:2px;overflow:hidden}
+  .fill{display:block;height:100%;border-radius:2px}
+  .fill.c{background:var(--accent)}
+  .fill.r{background:#3d4650}
+  .barval{text-align:right;font-variant-numeric:tabular-nums;color:var(--ink-2)}
+  .barval b{color:var(--ink);font-weight:650}
+  .legend{display:flex;gap:8px 18px;flex-wrap:wrap;font-size:11.5px;color:var(--ink-3);margin:0}
+  .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+  .legend .lc{background:var(--accent)}
+  .legend .lr{background:#3d4650}
+
+  /* ---------- stat tiles ---------- */
+  .statgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:4px 0 0}
+  .stat{
+    border:1px solid var(--line);border-radius:3px;
+    padding:10px 12px;background:var(--paper);min-width:0;
+  }
+  .stat .k{
+    display:block;font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;
+    color:var(--ink-3);font-weight:650;line-height:1.35;margin-bottom:4px;
+  }
+  .stat .v{
+    display:block;font-size:1.08rem;font-weight:700;letter-spacing:-.015em;
+    color:var(--accent-ink);font-variant-numeric:tabular-nums;line-height:1.28;margin-bottom:4px;
+    overflow-wrap:anywhere;
+  }
+  .stat .d{display:block;font-size:12px;line-height:1.48;color:var(--ink-2)}
+
+  /* ---------- callout strip ---------- */
+  .rule{
+    margin:14px 0 0;
+    padding:11px 13px;
+    background:var(--accent-soft);
+    border-left:3px solid var(--accent);
+    border-radius:0 3px 3px 0;
+    font-size:13px;line-height:1.55;color:var(--ink);
+  }
+  .rule b{color:var(--accent-ink)}
+
+  /* ---------- mini list ---------- */
+  ul.mini{margin:0;padding:0;list-style:none;display:grid;gap:7px}
+  ul.mini li{
+    position:relative;padding-left:15px;font-size:13px;line-height:1.52;color:var(--ink-2);
+  }
+  ul.mini li::before{
+    content:"";position:absolute;left:0;top:.58em;
+    width:6px;height:6px;border-radius:1px;background:var(--line-2);
+  }
+  ul.mini li b{color:var(--ink);font-weight:640}
+  ul.mini li .up{color:var(--accent);font-weight:640}
+  ul.mini li .down{color:var(--edge-ink);font-weight:640}
+
+  /* ---------- method flow ---------- */
+  ol.flow{margin:0;padding:0;list-style:none;counter-reset:step;display:grid;gap:13px}
+  ol.flow li{
+    counter-increment:step;
+    position:relative;
+    padding-left:32px;
+    font-size:13.5px;line-height:1.58;color:var(--ink-2);
+  }
+  ol.flow li::before{
+    content:counter(step);
+    position:absolute;left:0;top:1px;
+    width:21px;height:21px;border-radius:50%;
+    background:var(--accent-soft);
+    color:var(--accent-ink);
+    font-size:11.5px;font-weight:700;
+    display:flex;align-items:center;justify-content:center;
+    font-variant-numeric:tabular-nums;
+  }
+  ol.flow li b{color:var(--ink);font-weight:650}
+  .formula{
+    margin:8px 0 7px;
+    padding:8px 10px;
+    background:var(--card);
+    border:1px solid var(--line);
+    border-left:2px solid var(--accent);
+    border-radius:0 3px 3px 0;
+    font-family:var(--mono);
+    font-size:12px;line-height:1.62;
+    color:var(--ink);
+    white-space:normal;
+    overflow-wrap:anywhere;
+  }
+  .footnote{margin:14px 0 0;font-size:12px;line-height:1.55;color:var(--ink-3);border-top:1px dashed var(--line);padding-top:10px}
+  .footnote b{color:var(--ink-2);font-weight:600}
+
+  /* ---------- strengths / limits ---------- */
+  .strengths{border-top:3px solid var(--accent)}
+  .limits{border-top:3px solid var(--edge);background:#fdf6f2}
+  .strengths ul.pan, .limits ul.pan{margin:0;padding:0;list-style:none;display:grid;gap:9px}
+  ul.pan li{
+    position:relative;padding-left:18px;font-size:13.5px;line-height:1.52;color:var(--ink-2);
+  }
+  ul.pan li::before{
+    position:absolute;left:0;top:0;font-weight:700;font-size:13px;
+  }
+  .strengths ul.pan li::before{content:"+";color:var(--accent)}
+  .limits ul.pan li::before{content:"−";color:var(--edge)}
+  ul.pan li b{color:var(--ink);font-weight:640}
+
+  /* ---------- questions ---------- */
+  .questions{border-top:3px solid var(--ink)}
+  .qgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px 26px;margin:0;padding:0;list-style:none}
+  .qgrid li{
+    position:relative;padding-left:20px;font-size:13.5px;line-height:1.52;color:var(--ink-2);
+  }
+  .qgrid li::before{
+    content:"?";position:absolute;left:0;top:0;
+    font-weight:700;color:var(--accent);font-size:12.5px;
+  }
+  .qgrid li b{color:var(--ink);font-weight:640}
+
+  /* ---------- credibility ---------- */
+  .cred{border-top:3px solid var(--line-2)}
+  .cred .aff{margin:0 0 9px;font-size:12.5px;line-height:1.55;color:var(--ink-2)}
+  .cred .aff b{color:var(--ink);font-weight:640}
+  .cred ul.pan{gap:7px}
+  .cred ul.pan li{font-size:12.5px;line-height:1.5}
+  .cred ul.pan li::before{content:"·";color:var(--ink-3);font-size:15px;top:-2px}
+  .cred .flag{color:var(--edge-ink)}
+
+  /* ---------- footer ---------- */
+  .pagefoot{
+    display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;
+    margin-top:26px;padding-top:14px;border-top:1px solid var(--line);
+    font-size:13px;color:var(--ink-3);
+  }
+  .pagefoot a{font-weight:600}
+
+  /* ---------- motion ---------- */
+  @keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+  .hero .kicker{animation:rise .5s ease-out both}
+  .hero .finding{animation:rise .55s ease-out .06s both}
+  .hero .hero-meta{animation:rise .55s ease-out .12s both}
+  .hero .chips{animation:rise .55s ease-out .18s both}
+  .asset{animation:rise .55s ease-out both}
+  .asset.metric{animation-delay:.22s}
+  .asset.why{animation-delay:.28s}
+  .asset.edge{animation-delay:.34s}
+  .grid .card{animation:rise .55s ease-out .4s both}
+  @media (prefers-reduced-motion: reduce){
+    *{animation:none!important}
+  }
+
+  /* ---------- responsive ---------- */
+  @media (max-width:960px){
+    .assets{grid-template-columns:1fr 1fr}
+    .assets .metric{grid-column:1 / -1}
+    .grid{
+      grid-template-columns:repeat(2,minmax(0,1fr));
+      grid-template-areas:
+        "method method"
+        "results results"
+        "strengths limits"
+        "questions questions"
+        "cred cred";
+    }
+  }
+  @media (max-width:720px){
+    body{font-size:15.5px}
+    .hero{padding:58px 0 20px}
+    .assets{grid-template-columns:1fr}
+    .assets .metric{grid-column:auto}
+    .grid{
+      grid-template-columns:1fr;
+      grid-template-areas:
+        "method"
+        "results"
+        "strengths"
+        "limits"
+        "questions"
+        "cred";
+    }
+    .card{padding:18px 16px 16px}
+    .qgrid{grid-template-columns:1fr}
+    .statgrid{grid-template-columns:1fr}
+    .barrow{grid-template-columns:98px 1fr 84px;gap:7px;font-size:12px}
+    .tbl{font-size:12.5px}
+    .tbl th, .tbl td{padding-left:7px}
+  }
+</style>
+</head>
+<body>
+<nav class="topnav"><a href="./index.html">↩ Today's digest</a></nav>
+
+<main class="wrap">
+
+  <!-- ================= HERO ================= -->
+  <header class="hero">
+    <p class="kicker"><b>arXiv 2612.12933</b> · sparse MoE pretraining · 浅层专家饿死 · weekly dashboard</p>
+    <h1 class="finding">Shallow MoE experts starve because bias-free RoPE attention starts at a <span class="mark">zero-gradient saddle</span> — Poisson Init fixes it at step 0.</h1>
+    <div class="hero-meta">
+      <a class="paper-title" href="https://arxiv.org/abs/2612.12933" target="_blank" rel="noopener">Poisson-Kernel Attention Initialization for Sparse MoE Pretraining</a>
+      <span class="sub">Jiang Wu, Yutong Song, Hongbo Wang, Guanghe Cao, et al.</span>
+      <span class="sub num">2026-12-07</span>
+    </div>
+    <div class="chips">
+      <span class="chip hot">expert starvation</span>
+      <span class="chip">sparse MoE pretraining</span>
+      <span class="chip">attention initialization</span>
+      <span class="chip">RoPE</span>
+      <span class="chip">training dynamics</span>
+    </div>
+  </header>
+
+  <!-- ================= ASSET ROW ================= -->
+  <section class="assets" aria-label="Key assets">
+    <article class="asset metric">
+      <p class="asset-label">Key metric</p>
+      <p class="big"><span id="metricNum" data-target="-0.0851">−0.0851</span><span class="unit">nats</span></p>
+      <p class="asset-text"><b>Validation loss vs Base at 20k steps</b> (2.6953 vs 2.7804) on a 5B MoE — the same loss with <b>39% fewer tokens</b>.</p>
+      <p class="mini-stats">25.0% → 0.3% stalled attention · 45.6% → 1.1% stalled routed experts · 31/31 layers active</p>
+    </article>
+
+    <article class="asset why">
+      <p class="asset-label">Why this matters</p>
+      <p class="asset-lead">For anyone training ultra-sparse MoE: three cheap diagnostics expose silent shallow-expert stalling, and a 544-scalar init fix costs under 1% step time.</p>
+      <p class="asset-text">训练稳定性与可观测性 — only the initialization changes; architecture, operator and objective stay untouched.</p>
+    </article>
+
+    <article class="asset edge">
+      <p class="asset-label">Critical edge</p>
+      <p class="asset-lead">The Poisson shape may not be load-bearing.</p>
+      <p class="asset-text"><b>Cauchy Init ties within noise at 6k (2.9382 vs 2.9394)</b> — and the entire case is one 4.89B MoE, one dataset, 20k steps, validation loss only.</p>
+    </article>
+  </section>
+
+  <!-- ================= BODY GRID ================= -->
+  <section class="grid">
+
+    <!-- METHOD -->
+    <article class="card method">
+      <h2>Method <span class="h2-sub">· 从零梯度鞍点到 Poisson Init</span></h2>
+      <ol class="flow">
+        <li><b>A zero-gradient saddle.</b> Bias-free RoPE scores positions through the bilinear form ⟨q̄<sub>l</sub>, R(−θΔ)k̄<sub>l</sub>⟩, whose gradient vanishes at (q̄, k̄) = (0, 0). A linearized gradient-flow surrogate gives escape time n*<sub>l</sub> ∝ r<sub>l</sub><sup>−1</sup> ln(1/α<sub>0</sub>), with r<sub>l</sub> ∝ χ<sub>l</sub> g<sub>l</sub> ln T / T.</li>
+        <li><b>Deeper layers escape first.</b> Larger shared-input coupling χ<sub>l</sub> lets deep layers leave the saddle earlier and monopolize local context. Shallow attention stays near-uniform (1/t) and feeds MoE single-token representations — so shallow routed experts stall (√v̂ &lt; ε), their norms first rise then shrink, and routing collapses onto the same tokens.</li>
+        <li><b>Poisson Init — bake the frequency ladder into the biases.</b> Before RoPE, add a shared key bias b<sup>k</sup><sub>f</sub> = (a, 0)<sup>⊤</sup> and a per-head query bias b<sup>q</sup><sub>h,f</sub> = e<sup>−τ<sub>h</sub>θ<sub>f</sub></sup> b<sup>k</sup><sub>f</sub>, with a<sup>2</sup> = 2√d<sub>qk</sub> ln ρ, ρ = θ<sub>base</sub><sup>1/P</sup> and τ<sub>h</sub> = θ<sub>base</sub><sup>h/H</sup>.
+          <div class="formula">softmax differences → Riemann sum of a Frullani integral<br>κ<sub>h</sub>(Δ) ∝ τ<sub>h</sub> / (τ<sub>h</sub><sup>2</sup> + Δ<sup>2</sup>)</div>
+          The H heads span multi-scale causal Poisson lookback windows from τ<sub>0</sub> = 1 to τ<sub>H−1</sub> = θ<sub>base</sub><sup>(H−1)/H</sup>. The factor 2 is derived, not tuned: it puts half the window mass inside Δ &lt; τ<sub>h</sub>, making τ<sub>h</sub> the head's median lookback.</li>
+        <li><b>Rescale W<sub>o</sub> to preserve variance.</b> A sharp head pools only N<sub>h</sub> = 1/Σ<sub>Δ</sub> p<sub>h</sub><sup>2</sup>(Δ) ≈ πτ<sub>h</sub> tokens (4 vs N<sub>u</sub> ≈ 460 for uniform attention at T = 4096), which would multiply residual variance. Scale W<sub>o,h</sub> = γ<sub>h</sub>W̄<sub>o,h</sub> with γ<sub>h</sub> = min{1, √(N<sub>h</sub>/N<sub>u</sub>)} at t<sub>mid</sub> = ⌊T/2⌋ + 1.</li>
+        <li><b>Drop-in form.</b> 544 scalars per block; attention operator, FlashAttention, MHA/GQA/MLA and the objective are untouched; biases train at 1× LR with zero weight decay.</li>
+      </ol>
+      <p class="footnote"><b>Setup:</b> DeepSeek-V3-style MoE — 4.89B total / 0.24B active, L = 32 blocks, d = 768, H = 16 MLA heads (d<sub>qk</sub> = 96, P = 16 rotary planes, θ<sub>base</sub> = 10<sup>4</sup>), 31 fine-grained MoE blocks with k = 8 of E = 512 sigmoid-routed experts; FineWeb-Edu, T = 4096, 20k steps (5.2B tokens), AdamW ε = 10<sup>−8</sup>, identical seeds and data order across runs.</p>
+    </article>
+
+    <!-- RESULTS -->
+    <article class="card results">
+      <h2>Results <span class="h2-sub">· what the 5B run shows</span></h2>
+
+      <h3>1 · Validation loss &amp; layer utilization at 20k steps</h3>
+      <div class="tblwrap">
+      <table class="tbl">
+        <thead>
+          <tr><th>Method</th><th>Val loss ↓</th><th>Δ vs Base</th><th>Stalled attn</th><th>Stalled routed</th><th>Active layers · attn / expert</th></tr>
+        </thead>
+        <tbody>
+          <tr class="row-win"><td>Poisson Init</td><td>2.6953</td><td>−0.0851</td><td>0.3%</td><td>1.1%</td><td>31/31 · 31/31</td></tr>
+          <tr><td>PosChannel</td><td>2.7197</td><td>−0.0607</td><td>5.2%</td><td>4.3%</td><td>18/31 · 31/31</td></tr>
+          <tr><td>LLAL</td><td>2.7291</td><td>−0.0513</td><td>10.4%</td><td>0.1%</td><td>16/31 · <span class="warn">22/31</span></td></tr>
+          <tr><td>ShortConv</td><td>2.7469</td><td>−0.0335</td><td>18.7%</td><td>3.2%</td><td>15/31 · 31/31</td></tr>
+          <tr><td>Base</td><td>2.7804</td><td>—</td><td>25.0%</td><td>45.6%</td><td>14/31 · 28/31</td></tr>
+        </tbody>
+        <caption>Table 1 · 5B MoE (8-of-512 experts), identical seeds and data order. Poisson Init is lowest at every checkpoint: 1k 3.8712 vs 4.0916; 6k 2.9394 vs 3.0179; 12k 2.7842 vs 2.8636; 16k 2.7328 vs 2.8155. Stalled = share of params with √v̂ &lt; 10<sup>−8</sup>; active = solo-block removal raises loss by ΔL ≥ 0.005 nats.</caption>
+      </table>
+      </div>
+
+      <h3>2 · Steps needed to reach each baseline's own 20k loss</h3>
+      <div class="bars">
+        <div class="barrow">
+          <span class="barlabel">Poisson Init<em>to Base's 20k loss</em></span>
+          <div class="track"><span class="fill c" style="width:61.5%"></span></div>
+          <span class="barval"><b>12.3k</b> · −39%</span>
+        </div>
+        <div class="barrow">
+          <span class="barlabel">vs ShortConv loss<em>2.7469</em></span>
+          <div class="track"><span class="fill r" style="width:74%"></span></div>
+          <span class="barval">14.8k · −26%</span>
+        </div>
+        <div class="barrow">
+          <span class="barlabel">vs LLAL loss<em>2.7291</em></span>
+          <div class="track"><span class="fill r" style="width:81.5%"></span></div>
+          <span class="barval">16.3k · −18%</span>
+        </div>
+        <div class="barrow">
+          <span class="barlabel">vs PosChannel loss<em>2.7197</em></span>
+          <div class="track"><span class="fill r" style="width:85.5%"></span></div>
+          <span class="barval">17.1k · −14%</span>
+        </div>
+      </div>
+      <p class="legend"><span><i class="lc"></i>Poisson Init step (out of 20k)</span><span><i class="lr"></i>Each bar targets a different baseline's own loss — not a common target</span></p>
+
+      <h3>3 · Shallow blocks wake up (Blocks 1–19, step 20k)</h3>
+      <div class="statgrid">
+        <div class="stat">
+          <span class="k">Same-token top-8 routing overlap</span>
+          <span class="v">87.9% → 42.1%</span>
+          <span class="d">Base → Poisson Init; deep Blocks 20–31 sit at 29–36%</span>
+        </div>
+        <div class="stat">
+          <span class="k">Median expert Frobenius norm</span>
+          <span class="v">0.95–1.36× → 2.02–2.97×</span>
+          <span class="d">relative to init, Base → Poisson Init</span>
+        </div>
+        <div class="stat">
+          <span class="k">Block-1 routed-expert stalling</span>
+          <span class="v">89% → 22.4%</span>
+          <span class="d">ShortConv 31%, PosChannel 69%, LLAL 0.4% (via direct Block-1 supervision)</span>
+        </div>
+        <div class="stat">
+          <span class="k">Removing Blocks 1–6 routed experts</span>
+          <span class="v">+0.79 nats</span>
+          <span class="d">vs +0.34 Base (plateauing from 12.5k), +0.60 LLAL, +0.65 PosChannel, +0.80 ShortConv</span>
+        </div>
+      </div>
+
+      <h3>4 · Structured priors at 6k steps (Table 2)</h3>
+      <div class="tblwrap">
+      <table class="tbl">
+        <thead>
+          <tr><th>Method</th><th>6k val loss ↓</th><th>Δ vs Base</th><th>Note</th></tr>
+        </thead>
+        <tbody>
+          <tr class="row-tie"><td>Cauchy Init</td><td>2.9382</td><td>−0.0797</td><td class="note">edges Poisson by 0.0012 — inside noise</td></tr>
+          <tr class="row-win"><td>Poisson Init</td><td>2.9394</td><td>−0.0785</td><td class="note">full-depth multi-scale prior</td></tr>
+          <tr><td>Local</td><td>2.9415</td><td>−0.0764</td><td class="note">4 heads/block, W<sub>o</sub> zeroed</td></tr>
+          <tr><td>Frequency Ladder</td><td>2.9417</td><td>−0.0762</td><td class="note">hard low-pass cutoffs</td></tr>
+          <tr><td>Local (Shallow)</td><td>2.9498</td><td>−0.0681</td><td class="note">deep attention only 1/12 active</td></tr>
+          <tr><td>PosChannel</td><td>2.9669</td><td>−0.0510</td><td class="note">learned offsets</td></tr>
+          <tr><td>LLAL</td><td>2.9800</td><td>−0.0379</td><td class="note">auxiliary LM loss</td></tr>
+          <tr><td>ShortConv</td><td>2.9994</td><td>−0.0185</td><td class="note">3-token depthwise conv</td></tr>
+          <tr><td>Base</td><td>3.0179</td><td>—</td><td class="note">plain LM loss</td></tr>
+        </tbody>
+        <caption>Table 2 · every full-depth multi-scale prior lands within 0.008 nats of Poisson Init. Local (Shallow) wakes 19/19 shallow attention blocks but only 1/12 deep ones (active blocks 30 → 20) — the cross-layer-competition signature.</caption>
+      </table>
+      </div>
+
+      <h3>5 · Ablations, head specialization &amp; overhead</h3>
+      <ul class="mini">
+        <li><b>Expert ε is not the lever:</b> 25× lower routed-expert ε (≈ 3.9×10<sup>−10</sup>) gives 2.6948 vs 2.6953 (0.0005 nats, inside noise) — the gain is step-0 multi-scale context, not ε.</li>
+        <li><b>Zeroing W<sub>o</sub> hurts:</b> 2.7028 (+0.0080 nats worse), active attention falls to 26/31, Block-1 stalling 40.8% — keep heads alive at step 0.</li>
+        <li><b>Heads specialize, not freeze:</b> 512-head mean entropy 0.49 vs 0.59 Base; 375 focused heads (H &lt; 0.6) vs 220; 0 near-uniform (LLAL leaves 30); head-index → lookback Spearman r = +0.71 (from +0.99 at 0.5k) vs ≈ 0 for baselines.</li>
+        <li><b>Multi-scale mix survives in shallow blocks:</b> Blocks 0–19 keep 16% local / 25% short / 33% medium / 27% broad heads, while Base leaves 94% of heads above 256 tokens with only 2 local heads (≤ 8 tokens).</li>
+        <li><b>Overhead:</b> 544 scalars/block; step time within 1% of Base, vs ShortConv +4% and LLAL +5% during its auxiliary phase.</li>
+      </ul>
+
+      <p class="rule"><b>Reusable takeaway:</b> the diagnostics — same-token routing overlap, √v̂ &lt; ε share, solo-block removal ΔL — stand on their own as a monitoring toolkit for ultra-sparse MoE, whether or not Poisson Init is the final fix.</p>
+
+      <p class="footnote"><b>Open-weight corroboration (Appendix A.1, correlational):</b> MiMo-V2.5-Pro Layers 1–15 have 1.8–4.5× smaller FP8 gate scales than Layers 17–68 (Layer-1 top-singular-vector energy 58.7% vs 16.5% at Layer 25; mean inter-expert |cos| 0.43 vs 0.03); Qwen3.5-35B-A3B-Base shows a milder ≈ 2× dip at Layers 0–1; Marin-Snowball-67B-A2B (norm-constrained) keeps expert norms flat (16.6–18.2) but its router / attention-gate norms inflate 4–24× in shallow layers (router 320.1 at Layer 0 vs 13.3–15.3 at Layers 23–25).</p>
+    </article>
+
+    <!-- STRENGTHS -->
+    <article class="card strengths">
+      <h2>Strengths <span class="h2-sub">· 站得住的地方</span></h2>
+      <ul class="pan">
+        <li><b>Clean, falsifiable mechanism.</b> The positional saddle at (0, 0) plus cross-layer competition is backed by layer-wise routing overlap, √v̂ and norm trajectories, and an explicit closed-form derivation of the induced window.</li>
+        <li><b>Architecture- and optimizer-minimal.</b> 544 scalars per block, no kernel change, FlashAttention-compatible, &lt; 1% step-time overhead; trainable biases can adapt away from the prior.</li>
+        <li><b>Derived, not tuned.</b> The factor-2 amplitude is the unique value that makes τ<sub>h</sub> the median lookback in long contexts — no hidden LR or amplitude knob.</li>
+        <li><b>Broad, honest baseline suite.</b> Four families + three structured priors + Cauchy kernel + zeroed-W<sub>o</sub> + scaled expert ε, all under matched seeds, data order and ε, with duplicate-Base drift (0.0012–0.0016 nats) reported as a noise floor.</li>
+        <li><b>Heads are not locked into positional filters.</b> Entropy 0.49, 375 focused heads, multi-scale coverage retained in shallow blocks — answers the "isn't this hardcoded ALiBi?" objection. Diagnostics are reusable independent of the method.</li>
+      </ul>
+    </article>
+
+    <!-- LIMITATIONS -->
+    <article class="card limits">
+      <h2>Limitations <span class="h2-sub">· 边界与短板</span></h2>
+      <ul class="pan">
+        <li><b>Single scale and horizon.</b> One 4.89B / 0.24B-active MoE, one dataset (FineWeb-Edu), one sequence length (4096), one optimizer, 20k steps (5.2B tokens); no scaling study, no longer run to see if Base wakes up on its own, no downstream tasks — validation loss on a 4M-token held-out set only.</li>
+        <li><b>Seed variance underrepresented.</b> Duplicate-Base drift (0.0012–0.0016 nats) is reported, but not multiple seeds of Poisson Init; Cauchy-vs-Poisson (0.0012) and scaled-ε (0.0005) differences sit inside that band.</li>
+        <li><b>Kernel specificity.</b> Cauchy Init ties Poisson Init within noise (and slightly leads at 6k), so the central object — the Poisson shape — may be less load-bearing than "any full-depth multi-scale, non-truncated step-zero rotary prior."</li>
+        <li><b>RoPE + AdamW only.</b> GQA/MHA and non-rotary encodings (absolute, learned, NoPE) are untested; P = 16, H = 16, θ<sub>base</sub> = 10<sup>4</sup> is fixed; the stall mechanism is AdamW-specific, and Muon / Muon Hyperball is left to future work — the Marin-Snowball observation suggests norm-constrained optimizers move the pressure into router/gate norms rather than remove it.</li>
+        <li><b>Self-built baselines.</b> ShortConv, PosChannel and Local are author-constructed and likely under-tuned; no properly tuned sliding-window / ALiBi-style baseline. ShortConv even beats Poisson Init on the Blocks 1–6 expert-removal metric (+0.80 vs +0.79 nats).</li>
+        <li><b>Metric endogeneity &amp; theory gaps.</b> ΔL ≥ 0.005 and √v̂ &lt; 10<sup>−8</sup> thresholds favor the method by construction; the linearized surrogate's χ<sub>l</sub>, g<sub>l</sub> are measured, not derived, and χ<sub>l</sub> is never directly ablated.</li>
+      </ul>
+    </article>
+
+    <!-- QUESTIONS -->
+    <article class="card questions">
+      <h2>Questions for Further Exploration <span class="h2-sub">· 值得追的开放问题</span></h2>
+      <ul class="qgrid">
+        <li><b>Does the gain persist beyond 20k steps</b> / 5.2B tokens and at larger scales — or do shallow layers eventually wake up in Base anyway? Does it compose with leading dense blocks, local convs and n-gram memories?</li>
+        <li><b>How does it interact with Muon / Muon Hyperball,</b> which hold matrix norms fixed — does the positional saddle still matter when the pathology redistributes into router/gate norms?</li>
+        <li><b>Is the Poisson shape load-bearing?</b> Ablate Cauchy vs Poisson more carefully, α ∈ {1.5, 2, 3}, and the number of initialized heads / planes P to separate "Poisson" from "any non-truncated full-depth multi-scale prior."</li>
+        <li><b>Does the "active layer" advantage transfer</b> to downstream task quality and perplexity on a second corpus — and what is the per-seed variance across 3–5 seeds?</li>
+        <li><b>Can cross-layer competition be tested directly</b> by rebalancing residual-branch scaling (manipulating χ<sub>l</sub>) without changing attention initialization?</li>
+        <li><b>What happens with GQA/MHA or non-RoPE encodings</b> (ALiBi, learned absolute) and with small P or non-power-of-2 heads, where MLA's KV sharing changes the number of independently initialized windows?</li>
+      </ul>
+    </article>
+
+    <!-- CREDIBILITY -->
+    <article class="card cred">
+      <h2>Authors &amp; Credibility <span class="h2-sub">· 可信度</span></h2>
+      <p class="aff"><b>Jiang Wu</b> (Independent) · <b>Yutong Song</b> (UC Irvine) · <b>Hongbo Wang</b>, <b>Guanghe Cao</b> (Google DeepMind) · <b>Jeff Lei Liang</b> (Oracle). Wu &amp; Song: equal contribution.</p>
+      <ul class="pan">
+        <li><b>Signal:</b> Algorithm 1 is ~9 lines and re-implementable; matched seeds / data order / ε / LR; duplicate-Base noise floor reported; extensive appendix ablations.</li>
+        <li><b>Flag:</b> <span class="flag">preprint, not peer-reviewed</span>; the headline baseline LLAL is a 2026 blog post, not a paper; several baselines are self-constructed; the "frontier pretraining" framing outruns the 5B toy-scale evidence.</li>
+      </ul>
+    </article>
+
+  </section>
+
+  <footer class="pagefoot">
+    <span>arXiv 2612.12933 · 2026-12-07 · single-paper dashboard</span>
+    <a href="./2612.12933.md">↗ Markdown source</a>
+  </footer>
+
+</main>
+
+<script>
+(function () {
+  var el = document.getElementById('metricNum');
+  if (!el || !window.requestAnimationFrame) return;
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  var target = parseFloat(el.getAttribute('data-target'));
+  if (!isFinite(target)) return;
+  var dur = 850, start = null;
+  function fmt(v) { return v.toFixed(4).replace('-', '−'); }
+  function tick(ts) {
+    if (start === null) start = ts;
+    var p = Math.min(1, (ts - start) / dur);
+    var eased = 1 - Math.pow(1 - p, 3);
+    el.textContent = fmt(target * eased);
+    if (p < 1) requestAnimationFrame(tick);
+    else el.textContent = fmt(target);
+  }
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

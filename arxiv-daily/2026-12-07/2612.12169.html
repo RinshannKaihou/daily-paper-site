@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2612.12169 · Content Clipping — Fix training instability at the data source</title>
+<style>
+:root{
+  --paper:#f1f3ef;
+  --card:#fffefb;
+  --ink:#141a18;
+  --ink-2:#38433f;
+  --muted:#64706b;
+  --rule:#d7d9d0;
+  --accent:#0e6b56;
+  --accent-soft:#e2f0ea;
+  --accent-bright:#86e0c4;
+  --caution:#a3480f;
+  --caution-soft:#fbf2e7;
+  --caution-rule:#ecd6bd;
+  --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","Helvetica Neue","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",Arial,sans-serif;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--sans);font-size:16px;line-height:1.72;-webkit-font-smoothing:antialiased}
+a{color:inherit}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+code{font-family:var(--mono);font-size:.86em;background:#ebece5;padding:1px 5px;border-radius:4px}
+
+.topnav{position:fixed;top:14px;left:14px;z-index:50}
+.topnav a{display:inline-block;background:var(--card);border:1px solid var(--rule);border-radius:999px;padding:6px 13px;font-size:.82rem;font-weight:700;text-decoration:none;color:var(--ink);box-shadow:0 1px 0 rgba(20,26,24,.05)}
+.topnav a:hover{border-color:var(--accent);color:var(--accent)}
+
+.wrap{width:min(95vw,1100px);margin:0 auto;padding:66px 0 36px}
+
+/* ---------- HERO ---------- */
+.hero{background:var(--ink);color:#f1f0e8;border-radius:14px;padding:30px 36px 22px;margin-bottom:14px}
+.hero-top{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px}
+.tag{font-size:.7rem;font-weight:800;letter-spacing:.16em;text-transform:uppercase;color:var(--accent-bright)}
+.idchip{font-family:var(--mono);font-size:.74rem;color:#c6d2cd;border:1px solid rgba(242,240,232,.26);border-radius:999px;padding:3px 11px}
+.finding{margin:0 0 22px;font-size:clamp(1.75rem,4.1vw,3.15rem);line-height:1.1;letter-spacing:-.028em;font-weight:800;max-width:26ch;color:#f6f4ea}
+.finding em{font-style:normal;color:var(--accent-bright)}
+.hero-foot{display:flex;justify-content:space-between;align-items:flex-end;gap:22px;flex-wrap:wrap;padding-top:15px;border-top:1px solid rgba(242,240,232,.16)}
+.hf-main{flex:1 1 420px;min-width:0}
+.ptitle{display:inline-block;font-size:.93rem;font-weight:600;color:#f1f0e8;text-decoration:none;border-bottom:1px solid rgba(242,240,232,.35);line-height:1.45}
+.ptitle:hover{color:var(--accent-bright);border-color:var(--accent-bright)}
+.byline{margin:8px 0 0;font-size:.79rem;color:#a6b2ae}
+.byline b{color:#d7e0dc;font-weight:600}
+.chips{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px;max-width:420px}
+.chips li{font-size:.7rem;color:#dce4e0;border:1px solid rgba(242,240,232,.24);border-radius:999px;padding:3px 10px;white-space:nowrap}
+
+/* ---------- CARDS ---------- */
+.card{background:var(--card);border:1px solid var(--rule);border-radius:12px;padding:18px 20px;min-width:0}
+.label{font-size:.68rem;font-weight:800;letter-spacing:.13em;text-transform:uppercase;color:var(--muted);margin:0 0 10px}
+.h3{margin:0 0 4px;font-size:1.05rem;letter-spacing:-.015em;font-weight:800;color:var(--ink)}
+.sub{margin:0 0 10px;font-size:.8rem;color:var(--muted)}
+.note{margin:11px 0 0;padding-top:10px;border-top:1px dashed var(--rule);font-size:.78rem;line-height:1.62;color:var(--muted)}
+.note b{color:var(--ink-2);font-weight:600}
+
+/* ---------- ASSET ROW ---------- */
+.assets{display:grid;grid-template-columns:1.12fr 1fr 1fr;gap:14px;margin-bottom:14px}
+.metric{border-top:3px solid var(--accent);display:flex;flex-direction:column}
+.bignum{display:block;margin:0 0 6px;font-size:clamp(3.1rem,7vw,4.9rem);line-height:.94;font-weight:800;letter-spacing:-.045em;color:var(--accent);font-variant-numeric:tabular-nums}
+.bignum small{font-size:.38em;font-weight:800;letter-spacing:0;margin-left:2px}
+.numctx{margin:0;font-size:.87rem;line-height:1.55;color:var(--ink-2)}
+.numctx b{color:var(--ink);font-weight:600}
+.minibars{margin:12px 0 0;padding:10px 0 0;border-top:1px dashed var(--rule);display:grid;gap:6px}
+.mb{display:grid;grid-template-columns:96px 1fr 44px;align-items:center;gap:8px;font-size:.72rem;color:var(--muted)}
+.mb b{font-weight:600;color:var(--ink-2);white-space:nowrap}
+.mb .track{height:7px;background:#eaece4;border-radius:3px;overflow:hidden}
+.mb .fill{display:block;height:100%;background:var(--accent);border-radius:3px}
+.mb.ghost .fill{background:#9aa6a0}
+.mb .v{text-align:right;font-family:var(--mono);font-size:.69rem;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.whytxt{margin:0;font-size:1.06rem;line-height:1.55;color:var(--ink);font-weight:500}
+.edge{border-color:var(--caution-rule);border-left:3px solid var(--caution);background:var(--caution-soft)}
+.edge .label{color:var(--caution)}
+.edgetxt{margin:0;font-size:.92rem;line-height:1.6;color:var(--ink)}
+
+/* ---------- BODY GRID ---------- */
+.grid{display:grid;grid-template-columns:repeat(12,1fr);gap:14px}
+.span4{grid-column:span 4}
+.span5{grid-column:span 5}
+.span6{grid-column:span 6}
+.span7{grid-column:span 7}
+.span12{grid-column:span 12}
+
+/* ---------- TABLES ---------- */
+.tblwrap{overflow-x:auto;margin-top:8px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+.cmp{font-size:.83rem}
+.cmp caption{caption-side:top;text-align:left;font-size:.7rem;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding:8px 0 5px}
+.cmp th{font-size:.66rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:800;text-align:right;border-bottom:1.5px solid var(--ink);padding:6px 8px;vertical-align:bottom}
+.cmp th:first-child{text-align:left;padding-left:0}
+.cmp td{padding:7px 8px;border-bottom:1px solid var(--rule);text-align:right;color:var(--ink-2)}
+.cmp td:first-child{text-align:left;padding-left:0;color:var(--ink);font-weight:600}
+.cmp tbody tr:last-child td{border-bottom:0}
+.cmp .hi{font-family:var(--mono);font-weight:700;color:var(--accent);font-size:.8rem;white-space:nowrap}
+.cmp .base{font-family:var(--mono);color:var(--muted);font-size:.79rem;white-space:nowrap}
+.cmp td.d{text-align:right;white-space:nowrap}
+
+/* ---------- TAXONOMY BARS ---------- */
+.tax{margin-top:14px;padding-top:12px;border-top:1px dashed var(--rule)}
+.tax .label{margin-bottom:8px}
+.taxrow{display:grid;grid-template-columns:150px 1fr 52px;align-items:center;gap:9px;font-size:.75rem;color:var(--ink-2);margin-bottom:5px}
+.taxrow .track{height:8px;background:#eaece4;border-radius:3px;overflow:hidden}
+.taxrow .fill{display:block;height:100%;background:var(--accent);border-radius:3px}
+.taxrow .v{text-align:right;font-family:var(--mono);font-size:.69rem;color:var(--muted);font-variant-numeric:tabular-nums}
+.taxrow.dim .fill{background:#a9b5af}
+.taxcap{margin:8px 0 0;font-size:.74rem;color:var(--muted);line-height:1.55}
+
+/* ---------- METHOD STEPS ---------- */
+.steps{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:0}
+.step{display:grid;grid-template-columns:42px 1fr;gap:12px;padding:12px 0;border-top:1px solid var(--rule)}
+.step:first-child{border-top:0;padding-top:2px}
+.step .n{font-family:var(--mono);font-size:.72rem;font-weight:800;color:var(--accent);letter-spacing:.04em;padding-top:3px}
+.step h4{margin:0 0 3px;font-size:.9rem;font-weight:800;color:var(--ink);letter-spacing:-.005em}
+.step p{margin:0;font-size:.82rem;line-height:1.62;color:var(--ink-2)}
+.step p b{color:var(--ink);font-weight:600}
+.eq{display:block;margin:8px 0 0;font-family:var(--mono);font-size:.75rem;color:var(--ink-2);background:#f2f3ec;border:1px solid var(--rule);border-radius:6px;padding:7px 10px;overflow-x:auto;white-space:nowrap}
+
+/* ---------- STRENGTH / LIMIT PANELS ---------- */
+.panel ul{margin:6px 0 0;padding:0 0 0 1.05em;font-size:.84rem;line-height:1.62;color:var(--ink-2)}
+.panel li{margin-bottom:7px}
+.panel li:last-child{margin-bottom:0}
+.panel li b{color:var(--ink);font-weight:600}
+.limit{border-color:var(--caution-rule);background:var(--caution-soft)}
+.limit .h3{color:var(--caution)}
+.limit .label{color:var(--caution)}
+.limit ul li{color:#3d2c1d}
+.limit li b{color:#2d1d0e}
+
+/* ---------- QUESTIONS ---------- */
+.qs{display:grid;grid-template-columns:1fr 1fr;gap:10px 26px;margin:8px 0 0;padding:0;list-style:none;counter-reset:q}
+.qs li{position:relative;padding-left:26px;font-size:.82rem;line-height:1.58;color:var(--ink-2)}
+.qs li::before{counter-increment:q;content:"Q" counter(q);position:absolute;left:0;top:1px;font-family:var(--mono);font-size:.68rem;font-weight:800;color:var(--accent)}
+
+/* ---------- FOOTER ---------- */
+.foot{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-top:16px;padding-top:14px;border-top:1px solid var(--rule);font-size:.8rem}
+.foot a{text-decoration:none;font-weight:700;color:var(--ink);border-bottom:1px solid var(--rule);padding-bottom:1px}
+.foot a:hover{color:var(--accent);border-color:var(--accent)}
+.foot .fine{color:var(--muted);font-size:.74rem}
+
+/* ---------- RESPONSIVE ---------- */
+@media (max-width:860px){
+  .assets{grid-template-columns:1fr 1fr}
+  .assets .metric{grid-column:span 2}
+  .span4,.span5,.span6,.span7{grid-column:span 12}
+}
+@media (max-width:720px){
+  .wrap{padding:58px 0 26px}
+  .hero{padding:24px 20px 18px;border-radius:12px}
+  .assets{grid-template-columns:1fr}
+  .assets .metric{grid-column:auto}
+  .qs{grid-template-columns:1fr}
+  .card{padding:16px}
+  .taxrow{grid-template-columns:120px 1fr 46px}
+  .hero-foot{flex-direction:column;align-items:flex-start}
+}
+</style>
+</head>
+<body>
+
+<nav class="topnav"><a href="./index.html">↩ Today's digest</a></nav>
+
+<main class="wrap">
+
+  <!-- ============ HERO ============ -->
+  <header class="hero">
+    <div class="hero-top">
+      <span class="tag">Content Clipping · post-training data curation</span>
+      <span class="idchip">arXiv:2612.12169</span>
+    </div>
+    <h1 class="finding">Gradient spikes point to bad data — an LLM judge <em>finds it</em>, then filters or rewrites it.</h1>
+    <div class="hero-foot">
+      <div class="hf-main">
+        <a class="ptitle" href="https://arxiv.org/abs/2612.12169" target="_blank" rel="noopener">Content Clipping: Stabilizing Language-Model Training at the Data Source ↗</a>
+        <p class="byline"><b>Darsh J Shah · Tagyoung Chung</b> (Amazon) &nbsp;·&nbsp; 7 Dec 2026 &nbsp;·&nbsp; cs.AI</p>
+      </div>
+      <ul class="chips">
+        <li>training-instability</li>
+        <li>data-curation</li>
+        <li>rl-post-training</li>
+        <li>llm-as-judge</li>
+      </ul>
+    </div>
+  </header>
+
+  <!-- ============ ASSET ROW ============ -->
+  <section class="assets" aria-label="Key assets">
+    <article class="card metric">
+      <p class="label">Key metric · GRPO</p>
+      <span class="bignum">−76.7<small>%</small></span>
+      <p class="numctx">Mean gradient norm on 30,180 math prompts: <b>0.254 → 0.059</b>. 95th-pct norm <b>−87.5%</b>; spikes 128 → 14; reward rises to <b>0.886</b> instead of collapsing to 0.580.</p>
+      <div class="minibars" aria-label="Gradient norm vanilla vs clipped">
+        <div class="mb ghost"><b>vanilla</b><span class="track"><span class="fill" style="width:100%"></span></span><span class="v">0.254</span></div>
+        <div class="mb"><b>clipped</b><span class="track"><span class="fill" style="width:23.2%"></span></span><span class="v">0.059</span></div>
+      </div>
+    </article>
+
+    <article class="card">
+      <p class="label">Why this matters</p>
+      <p class="whytxt">For researchers asking which training data causes instability — and what to do with reward-correct but degenerate rollouts.</p>
+    </article>
+
+    <article class="card edge">
+      <p class="label">Critical edge</p>
+      <p class="edgetxt">Single run per arm, with no gradient-clipping or random-mask control — the causal attribution to data quality is unproven.</p>
+    </article>
+  </section>
+
+  <!-- ============ BODY GRID ============ -->
+  <section class="grid">
+
+    <!-- RESULTS -->
+    <article class="card span7">
+      <h2 class="h3">Results · what actually moved</h2>
+      <p class="sub">Qwen3.5-9B-Base; Olmo3 4.5M SFT mixture and Dolci-Think-RL math. All comparisons against a vanilla run on the same data.</p>
+
+      <div class="tblwrap">
+        <table class="cmp">
+          <caption>SFT · 4.5M Olmo3 mixture</caption>
+          <thead>
+            <tr><th>Signal</th><th>Vanilla</th><th>Clipped</th><th>Δ</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>95th-pct gradient norm</td><td class="base">—</td><td class="hi">−22.6%</td><td class="d">▼</td></tr>
+            <tr><td>Mean gradient norm</td><td class="base">—</td><td class="hi">−11.3%</td><td class="d">▼</td></tr>
+            <tr><td>Rolling coeff. of variation</td><td class="base">—</td><td class="hi">−21.6%</td><td class="d">▼</td></tr>
+            <tr><td>Spike count (&gt;3× mean)</td><td class="base">—</td><td class="hi">−25.4%</td><td class="d">▼</td></tr>
+            <tr><td>Downstream avg (AIME/HMMT/IMO/GPQA/CodeElo)</td><td class="base">45.8%</td><td class="hi">47.4%</td><td class="d">+1.6 pts</td></tr>
+            <tr><td>SciKnowEval Chemistry L-3, zero-shot</td><td class="base">24.7%</td><td class="hi">30.4%</td><td class="d">+5.7 pts</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="tblwrap">
+        <table class="cmp">
+          <caption>GRPO · 30,180 math prompts, 16 rollouts each</caption>
+          <thead>
+            <tr><th>Signal</th><th>Vanilla</th><th>Clipped</th><th>Δ</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Mean / 95th-pct gradient norm</td><td class="base">0.254 / 0.624</td><td class="hi">0.059 / 0.078</td><td class="d">−76.7%</td></tr>
+            <tr><td>Reward (final)</td><td class="base">0.580 ↓</td><td class="hi">0.886 ↑</td><td class="d">collapse averted</td></tr>
+            <tr><td>AIME 2024</td><td class="base">64.6%</td><td class="hi">82.3%</td><td class="d">+17.7 pts</td></tr>
+            <tr><td>AIME 2025</td><td class="base">56.0%</td><td class="hi">78.7%</td><td class="d">+22.6 pts</td></tr>
+            <tr><td>Omega</td><td class="base">65.3%</td><td class="hi">73.2%</td><td class="d">+7.9 pts</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="tax">
+        <p class="label">What the judge flagged · 48,318 SFT examples</p>
+        <div class="taxrow"><span>Logical errors</span><span class="track"><span class="fill" style="width:100%"></span></span><span class="v">25,072</span></div>
+        <div class="taxrow"><span>Factuality errors</span><span class="track"><span class="fill" style="width:49%"></span></span><span class="v">12,277</span></div>
+        <div class="taxrow"><span>Faulty math reasoning</span><span class="track"><span class="fill" style="width:47.7%"></span></span><span class="v">11,951</span></div>
+        <div class="taxrow dim"><span>Duplicated / malformed</span><span class="track"><span class="fill" style="width:16.4%"></span></span><span class="v">4,113</span></div>
+        <div class="taxrow dim"><span>Instruction-following</span><span class="track"><span class="fill" style="width:7.1%"></span></span><span class="v">1,792</span></div>
+        <p class="taxcap">Out of 220K candidates behind 1,718 unstable steps (~5% of the corpus). ~45% rewritten directly, ~45% of the rest repaired by the expert model, ~10% dropped.</p>
+      </div>
+
+      <p class="note"><b>Worth flagging:</b> the paper's "+22.6%" for AIME 2025 is percentage <em>points</em>; the same figure as the SFT norm cut is a relative reduction. An SFT-style judge recovers most of the RL gain — the RL-specific judge adds +1.01 on Omega (+0.60–+1.44, p&lt;0.001) and is not significant on either AIME.</p>
+    </article>
+
+    <!-- METHODOLOGY -->
+    <article class="card span5">
+      <h2 class="h3">Methodology · the clipping loop</h2>
+      <p class="sub">Three phases, run once and re-train on the cleaned corpus.</p>
+      <ol class="steps">
+        <li class="step">
+          <span class="n">01</span>
+          <div>
+            <h4>Instability localization</h4>
+            <p>Log per-step gradient norm <code>g_t</code> in a vanilla run; flag steps outside a rolling window of <b>mean + κσ</b> (SFT: W=128, κ=3; RL: fixed <code>g_t &gt; 0.5</code>). The batches behind those steps become the audit set — about <b>5%</b> of the 4.5M corpus.</p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="n">02</span>
+          <div>
+            <h4>Agentic content diagnosis</h4>
+            <p>An expert agent (Qwen3.5-397B-A17B) writes per-example defect notes, distilled into K systematic issues Θ; a judge flags any candidate violating one. For on-policy RL, where wrong is normal, diagnosis is <b>cross-sectional</b>: Dirichlet-prior log-odds of over-represented n-grams vs calm neighbour steps.</p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="n">03</span>
+          <div>
+            <h4>Clipping operators</h4>
+            <p><b>SFT — rewrite first:</b> base model rewrites flagged examples per violated issue → quality judge → one minimal-edit repair → otherwise drop. <b>RL — mask:</b> the judge masks tokens in the GRPO loss (13.4% of the buffer), advantages still computed over the full group.</p>
+            <span class="eq">C(D) = (D \ F) ∪ { ρ(x) : x ∈ F, ρ(x) ≠ ⊥ }</span>
+          </div>
+        </li>
+      </ol>
+      <p class="note"><b>Killer example (Fig. 1):</b> a reward-1 rollout boxes the same answer 17 times, leaks a chat-template token, and pushes the gradient norm to 9.3 (~8× the rolling mean). The judge reads form, not math, and cuts it.</p>
+    </article>
+
+    <!-- STRENGTHS / LIMITATIONS -->
+    <article class="card panel span6">
+      <p class="label">Strengths</p>
+      <h2 class="h3">What earns its keep</h2>
+      <ul>
+        <li><b>Run-dependent signal.</b> Spikes → batches → judge is a cheap alternative to model-independent classifiers and influence functions, and it shrinks the audit surface from 4.5M to 220K.</li>
+        <li><b>Clean, portable formalism.</b> Equations for localization, issue distillation, and rewrite/filter operators map directly onto both SFT and on-policy RL.</li>
+        <li><b>The motivating pathology is real.</b> A mathematically correct, looping, full-reward rollout that destabilizes training is a sharp case for "reward-correct ≠ trainable".</li>
+        <li><b>Clever RL diagnosis.</b> Dirichlet log-odds contrast turns bad exploration into a reusable judge with zero human labels.</li>
+        <li><b>Operational scale.</b> 76.7% lower mean norm and 13.4% buffer filtering on a 9B GRPO run is a large effect if it replicates; the 48K-error taxonomy is a public-data finding in its own right.</li>
+      </ul>
+    </article>
+
+    <article class="card panel limit span6">
+      <p class="label">Limitations</p>
+      <h2 class="h3">Where the evidence thins</h2>
+      <ul>
+        <li><b>Single run per arm</b> for every headline number — no seeds, variance, or error bars; Table 5's CIs pool three checkpoints of one run.</li>
+        <li><b>No real controls.</b> No gradient clipping, no length/repetition heuristic, no equal-size random mask — so data quality cannot be separated from effective batch reduction.</li>
+        <li><b>The judge is unvalidated.</b> No human precision/recall, no prompts released, and it filters reward-1 rollouts — measured distribution shift is absent.</li>
+        <li><b>Same-family circularity.</b> A 397B Qwen3.5 expert diagnoses for a 9B Qwen3.5 student; transfer and expert-size dependence are untested.</li>
+        <li><b>Fixed hyperparameters, thin reporting.</b> W, κ, τ, K never ablated; threshold rule described inconsistently in §3.3; 220K vs 222,653 candidates; no code, appendix, or per-benchmark SFT table; one model size and two public mixtures.</li>
+      </ul>
+    </article>
+
+    <!-- QUESTIONS -->
+    <article class="card span12">
+      <p class="label">Questions for further exploration</p>
+      <ol class="qs">
+        <li>Does a random mask of 13.4% of the GRPO buffer, or a length/repetition heuristic, produce the same stability and gains?</li>
+        <li>How does it compare against gradient clipping, advantage clipping, or clip-higher — complementary or substitutable?</li>
+        <li>What is the judge's precision/recall against human labels, and how many reward-correct rollouts are being dropped?</li>
+        <li>How sensitive to W, κ, τ, K and the expert model — what happens with a 9B expert instead of 397B?</li>
+        <li>Does a judge distilled from one model family transfer to another, or is it overfit to Qwen3.5's own quirks?</li>
+        <li>Does the spike-localized set actually contain the causally responsible examples, vs equal-size random batches?</li>
+      </ol>
+      <p class="note"><b>Bottom line:</b> a persuasive framing and a practical loop — suggestive rather than conclusive until multi-seed replicates and a random-mask control exist.</p>
+    </article>
+  </section>
+
+  <!-- ============ FOOTER ============ -->
+  <footer class="foot">
+    <a href="./2612.12169.md">↗ Markdown source</a>
+    <span class="fine">Dashboard derived from summary + source; figures verbatim from the paper. <a href="https://arxiv.org/abs/2612.12169" target="_blank" rel="noopener">arXiv:2612.12169 ↗</a></span>
+  </footer>
+
+</main>
+</body>
+</html>

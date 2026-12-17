@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MEMENTO — KV cache eviction by rereading · arXiv 2612.10360</title>
+<style>
+  :root{
+    --bg:#f6f5f1;
+    --card:#ffffff;
+    --ink:#14181b;
+    --ink-2:#2a3236;
+    --muted:#5d686d;
+    --line:#ddd9d1;
+    --hair:#eceae4;
+    --accent:#0e6b63;
+    --accent-ink:#0a4f49;
+    --accent-soft:#e2f0ee;
+    --accent-mid:#c6e3df;
+    --caution:#9c4416;
+    --caution-soft:#fbeee3;
+    --caution-line:#e8c9b2;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Songti SC", "Noto Serif SC", serif;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;
+    background:var(--bg);
+    color:var(--ink);
+    font-family:var(--sans);
+    font-size:16px;
+    line-height:1.68;
+    -webkit-font-smoothing:antialiased;
+    text-rendering:optimizeLegibility;
+  }
+  a{color:var(--accent-ink)}
+  .topnav{
+    position:fixed; top:12px; left:12px; z-index:30;
+    display:inline-flex; align-items:center; gap:6px;
+    padding:6px 12px;
+    background:var(--card);
+    border:1px solid var(--line);
+    border-radius:999px;
+    font-size:.82rem; font-weight:600; color:var(--ink);
+    text-decoration:none;
+  }
+  .topnav:hover{border-color:var(--accent); color:var(--accent-ink)}
+
+  .wrap{width:min(95vw,1100px); margin:0 auto; padding:0 0 56px}
+
+  /* ---------- HERO ---------- */
+  .hero{
+    display:grid;
+    grid-template-columns:minmax(0,1fr) 268px;
+    gap:30px;
+    align-items:end;
+    padding:84px 0 26px;
+    border-bottom:1px solid var(--line);
+  }
+  .kicker{
+    font:600 .7rem/1 var(--mono);
+    letter-spacing:.14em; text-transform:uppercase;
+    color:var(--accent);
+    margin:0 0 16px;
+  }
+  .finding{
+    font-family:var(--serif);
+    font-weight:700;
+    font-size:clamp(2.05rem,4.5vw,3.7rem);
+    line-height:1.1;
+    letter-spacing:-.015em;
+    margin:0;
+    max-width:23ch;
+  }
+  .finding em{font-style:normal; color:var(--accent)}
+  .ptitle{
+    margin:28px 0 6px;
+    font-size:.97rem; line-height:1.5; font-weight:600;
+    max-width:68ch;
+  }
+  .ptitle a{color:var(--ink); text-decoration:none; border-bottom:1px solid var(--line)}
+  .ptitle a:hover{color:var(--accent-ink); border-color:var(--accent)}
+  .meta{
+    margin:0;
+    display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px;
+    font-size:.83rem; color:var(--muted);
+  }
+  .meta .sep{color:var(--line)}
+  .chips{display:flex; flex-wrap:wrap; gap:6px; margin-top:12px}
+  .chip{
+    font:600 .67rem/1 var(--mono);
+    letter-spacing:.04em;
+    padding:5px 9px;
+    border:1px solid var(--line);
+    border-radius:999px;
+    color:var(--muted);
+    background:var(--card);
+  }
+  .chip.accent{color:var(--accent-ink); border-color:var(--accent-mid); background:var(--accent-soft)}
+  .facts{
+    margin:0;
+    display:grid; gap:11px;
+    border-left:1px solid var(--line);
+    padding-left:18px;
+  }
+  .facts div{display:grid; gap:1px}
+  .facts dt{
+    font:600 .62rem/1.3 var(--mono);
+    letter-spacing:.11em; text-transform:uppercase;
+    color:var(--muted);
+  }
+  .facts dd{margin:0; font-size:.82rem; line-height:1.45; color:var(--ink)}
+
+  /* ---------- ASSET ROW ---------- */
+  .assets{
+    display:grid;
+    grid-template-columns:1.18fr 1fr 1.12fr;
+    gap:14px;
+    margin-top:18px;
+  }
+  .asset{
+    background:var(--card);
+    border:1px solid var(--line);
+    border-top:3px solid var(--accent);
+    border-radius:10px;
+    padding:16px 20px 18px;
+    display:flex; flex-direction:column; gap:6px;
+    min-width:0;
+  }
+  .asset.caution{
+    border-top-color:var(--caution);
+    border-color:var(--caution-line);
+    background:var(--caution-soft);
+  }
+  .alabel{
+    font:700 .65rem/1 var(--mono);
+    letter-spacing:.13em; text-transform:uppercase;
+    color:var(--accent-ink);
+  }
+  .asset.caution .alabel{color:var(--caution)}
+  .bignum{
+    font-family:var(--sans);
+    font-weight:800;
+    font-size:clamp(3.1rem,6vw,4.5rem);
+    line-height:.95;
+    letter-spacing:-.045em;
+    color:var(--accent);
+    font-variant-numeric:tabular-nums;
+    margin:4px 0 2px;
+  }
+  .bignum small{font-size:.36em; font-weight:700; letter-spacing:-.01em; margin-left:2px}
+  .asset p{margin:0}
+  .metric-ctx{font-size:.88rem; line-height:1.52}
+  .metric-ctx b{font-weight:700}
+  .secondary{
+    display:flex; gap:18px;
+    margin-top:auto; padding-top:10px;
+    border-top:1px dashed var(--line);
+    font-size:.72rem; color:var(--muted);
+  }
+  .secondary b{
+    display:block; font-size:.98rem; font-weight:700;
+    color:var(--ink); font-variant-numeric:tabular-nums; line-height:1.3;
+  }
+  .why{font-size:1.02rem; line-height:1.55; font-weight:500}
+  .edge{font-size:.93rem; line-height:1.56}
+  .micro{
+    font:600 .62rem/1.5 var(--mono);
+    letter-spacing:.07em; text-transform:uppercase;
+    color:var(--muted);
+    margin-top:auto; padding-top:10px;
+  }
+  .asset.caution .micro{color:var(--caution)}
+
+  /* ---------- BODY GRID ---------- */
+  .body-grid{
+    display:grid;
+    grid-template-columns:minmax(0,5fr) minmax(0,7fr);
+    gap:14px;
+    margin-top:14px;
+    align-items:start;
+  }
+  .body-grid > *{min-width:0}
+  .card{
+    background:var(--card);
+    border:1px solid var(--line);
+    border-radius:10px;
+    padding:20px 22px 22px;
+    min-width:0;
+  }
+  .card h2{
+    display:flex; align-items:center; gap:9px;
+    font:700 .67rem/1.2 var(--mono);
+    letter-spacing:.13em; text-transform:uppercase;
+    color:var(--muted);
+    margin:0 0 14px;
+  }
+  .card h2::before{
+    content:""; width:8px; height:8px; border-radius:2px;
+    background:var(--accent); flex:none;
+  }
+  .span2{grid-column:1 / -1}
+
+  /* ---------- METHODOLOGY ---------- */
+  .idea{font-size:.9rem; line-height:1.6; color:var(--ink-2); margin:0 0 14px}
+  .idea b{color:var(--ink)}
+  .steps{list-style:none; margin:0; padding:0; display:grid; gap:12px; counter-reset:st}
+  .steps li{position:relative; padding-left:34px; font-size:.88rem; line-height:1.55; color:var(--ink-2)}
+  .steps li::before{
+    counter-increment:st; content:counter(st);
+    position:absolute; left:0; top:1px;
+    width:22px; height:22px; border-radius:50%;
+    background:var(--accent-soft); color:var(--accent-ink);
+    font:700 .72rem/22px var(--mono); text-align:center;
+  }
+  .steps li b{display:block; font-size:.84rem; font-weight:700; color:var(--ink)}
+  .steps li p{margin:2px 0 0}
+  .note{
+    margin:16px 0 0; padding:11px 13px;
+    border-left:3px solid var(--accent);
+    background:var(--accent-soft);
+    border-radius:0 6px 6px 0;
+    font-size:.8rem; line-height:1.55; color:var(--accent-ink);
+  }
+  .note b{font-weight:700}
+
+  /* ---------- RESULTS ---------- */
+  .tblock + .tblock{margin-top:18px; padding-top:16px; border-top:1px solid var(--line)}
+  .tcap{margin:0 0 8px; font-size:.8rem; line-height:1.45; color:var(--muted)}
+  .tcap b{color:var(--ink); font-weight:700}
+  .tw{overflow-x:auto; -webkit-overflow-scrolling:touch}
+  table.tbl{width:100%; border-collapse:collapse; font-size:.86rem; min-width:420px}
+  table.tbl th{
+    font:600 .62rem/1.25 var(--mono);
+    letter-spacing:.08em; text-transform:uppercase;
+    color:var(--muted);
+    text-align:right;
+    padding:0 8px 7px;
+    border-bottom:1px solid var(--line);
+    white-space:nowrap;
+  }
+  table.tbl th:first-child, table.tbl td:first-child{text-align:left; padding-left:10px}
+  table.tbl th:last-child, table.tbl td:last-child{padding-right:0}
+  table.tbl td{padding:6px 8px; border-bottom:1px solid var(--hair); vertical-align:middle; line-height:1.4}
+  table.tbl tbody tr:last-child td{border-bottom:0}
+  table.tbl tr.ref td{color:var(--muted)}
+  table.tbl tr.hl td{background:var(--accent-soft); font-weight:650; color:var(--ink)}
+  table.tbl tr.hl td:first-child{color:var(--accent-ink); box-shadow:inset 3px 0 0 var(--accent)}
+  td.num{text-align:right; font-family:var(--mono); font-size:.8rem; font-variant-numeric:tabular-nums; white-space:nowrap}
+  td.barcell{position:relative; text-align:right; font-family:var(--mono); font-size:.8rem; font-variant-numeric:tabular-nums; width:34%; white-space:nowrap}
+  td.barcell .fill{
+    position:absolute; left:6px; top:5px; bottom:5px;
+    width:calc((100% - 12px) * var(--pct,0));
+    background:#9fb9b5; border-radius:2px; z-index:0;
+  }
+  td.barcell span{position:relative; z-index:1; padding-right:2px}
+  tr.hl td.barcell .fill{background:var(--accent-mid)}
+  tr.ref td.barcell .fill{background:#d9d6cf}
+  .tnote{margin:8px 0 0; font-size:.74rem; line-height:1.5; color:var(--muted)}
+  .aside-note{
+    margin:16px 0 0; padding:10px 13px;
+    border:1px solid var(--hair); border-radius:8px;
+    font-size:.8rem; line-height:1.55; color:var(--ink-2);
+    background:#fbfaf7;
+  }
+  .aside-note b{font-weight:700; color:var(--ink)}
+
+  /* ---------- DIAGNOSTICS ---------- */
+  .diag-grid{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:24px}
+  .dgroup{min-width:0}
+  .dgroup h3{margin:0 0 10px; font-size:.86rem; font-weight:700; line-height:1.35}
+  .dgroup h3 span{
+    display:block;
+    font:600 .61rem/1.5 var(--mono);
+    letter-spacing:.08em; text-transform:uppercase;
+    color:var(--muted);
+    margin-top:2px;
+  }
+  .diag-row{
+    display:grid;
+    grid-template-columns:104px minmax(0,1fr) 44px;
+    align-items:center; gap:8px;
+    font-size:.78rem; margin:6px 0;
+  }
+  .dname{white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--muted)}
+  .diag-row.hl .dname{color:var(--accent-ink); font-weight:700}
+  .dtrack{position:relative; height:9px; background:#efece6; border-radius:2px; overflow:hidden}
+  .dtrack i{position:absolute; left:0; top:0; bottom:0; width:calc(var(--pct,0) * 100%); background:#9fb9b5; border-radius:2px}
+  .diag-row.hl .dtrack i{background:var(--accent)}
+  .dval{text-align:right; font-family:var(--mono); font-size:.76rem; font-variant-numeric:tabular-nums}
+  .dfoot{margin:8px 0 0; font-size:.74rem; line-height:1.5; color:var(--muted)}
+
+  /* ---------- STRENGTHS / LIMITATIONS ---------- */
+  .two-col{display:grid; grid-template-columns:1fr 1fr; gap:14px; grid-column:1 / -1}
+  .limits h2::before{background:var(--caution)}
+  .blist{list-style:none; margin:0; padding:0; display:grid; gap:10px; font-size:.875rem; line-height:1.56; color:var(--ink-2)}
+  .blist li{position:relative; padding-left:16px}
+  .blist li::before{
+    content:""; position:absolute; left:1px; top:.6em;
+    width:6px; height:6px; border-radius:50%; background:var(--accent);
+  }
+  .limits .blist li::before{background:var(--caution)}
+  .blist b{color:var(--ink); font-weight:700}
+
+  /* ---------- QUESTIONS ---------- */
+  .qgrid{
+    list-style:none; margin:0; padding:0;
+    display:grid; grid-template-columns:1fr 1fr; gap:10px 28px;
+    font-size:.86rem; line-height:1.52; color:var(--ink-2);
+  }
+  .qgrid li{position:relative; padding-left:22px}
+  .qgrid li::before{
+    content:"?"; position:absolute; left:0; top:0;
+    font:700 .8rem/1.65 var(--mono); color:var(--accent);
+  }
+
+  /* ---------- FOOTER ---------- */
+  .foot{
+    display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;
+    margin-top:22px; padding-top:14px;
+    border-top:1px solid var(--line);
+    font-size:.84rem;
+  }
+  .foot a{color:var(--accent-ink); text-decoration:none; font-weight:600; border-bottom:1px solid var(--accent-mid)}
+  .foot a:hover{border-color:var(--accent)}
+  .foot span{color:var(--muted); font-size:.76rem}
+
+  /* ---------- RESPONSIVE ---------- */
+  @media (max-width:900px){
+    .hero{grid-template-columns:1fr; gap:22px; padding-top:74px}
+    .facts{border-left:0; border-top:1px solid var(--line); padding:14px 0 0; grid-template-columns:repeat(3,minmax(0,1fr))}
+    .assets{grid-template-columns:1fr}
+    .body-grid{grid-template-columns:1fr}
+    .span2{grid-column:auto}
+    .two-col{grid-template-columns:1fr}
+    .diag-grid{grid-template-columns:1fr}
+    .qgrid{grid-template-columns:1fr}
+    .results{order:1}
+    .method{order:2}
+    .diag-card{order:3}
+    .two-col{order:4}
+    .qcard{order:5}
+  }
+  @media (max-width:720px){
+    .topnav{font-size:.76rem; padding:5px 10px}
+    .finding{max-width:none}
+    .card{padding:18px 16px 20px}
+    .facts{grid-template-columns:1fr 1fr}
+    td.barcell{width:28%}
+  }
+</style>
+</head>
+<body>
+
+<a class="topnav" href="./index.html">↩ Today's digest</a>
+
+<main class="wrap">
+
+  <!-- ============ HERO ============ -->
+  <header class="hero">
+    <div class="hero-main">
+      <p class="kicker">Paper dashboard · Inference efficiency</p>
+      <h1 class="finding">Letting the model <em>reread</em> each completed chunk keeps the KV entries future turns will actually attend to.</h1>
+      <p class="ptitle"><a href="https://arxiv.org/abs/2612.10360" target="_blank" rel="noopener">A Memory You Can't Recall Is No Memory at All: MEMENTO for Query-Agnostic KV Cache Compression in Multi-Turn Inference</a></p>
+      <p class="meta">
+        <span>Liangzhao Chen, Hoang Anh Duy Le, et al.</span>
+        <span class="sep">·</span>
+        <span>2026-12-07</span>
+        <span class="sep">·</span>
+        <span>arXiv:2612.10360</span>
+      </p>
+      <div class="chips">
+        <span class="chip accent">KV cache compression</span>
+        <span class="chip">token eviction</span>
+        <span class="chip">multi-turn inference</span>
+        <span class="chip">agentic inference</span>
+      </div>
+    </div>
+    <dl class="facts">
+      <div>
+        <dt>Models</dt>
+        <dd>Muse-Glimmer-30B · Qwen3.8-27B · Qwen3-8B</dd>
+      </div>
+      <div>
+        <dt>Benchmarks</dt>
+        <dd>BrowseComp-Plus · τ²-bench · SWE-bench Verified</dd>
+      </div>
+      <div>
+        <dt>Compared against</dt>
+        <dd>7 eviction baselines + 2 trained gates</dd>
+      </div>
+      <div>
+        <dt>Training needed</dt>
+        <dd>None — training-free, query-agnostic</dd>
+      </div>
+    </dl>
+  </header>
+
+  <!-- ============ ASSET ROW ============ -->
+  <section class="assets" aria-label="Key assets">
+
+    <div class="asset metric">
+      <span class="alabel">Key metric</span>
+      <div class="bignum">51.0<small>%</small></div>
+      <p class="metric-ctx">BrowseComp-Plus accuracy for Muse-Glimmer-30B at <b>~12%</b> of the full KV cache (4,157 vs 35,450 per head) — full cache 55.0%, best baseline Expected Attention 37.5% (<b>+13.5 pts</b>).</p>
+      <div class="secondary">
+        <span><b>71.5%</b>SWE-bench Verified (full 73.5%)</span>
+        <span><b>4.19×</b>throughput at 24 GiB, 6 concurrent</span>
+      </div>
+    </div>
+
+    <div class="asset why-card">
+      <span class="alabel">Why it matters</span>
+      <p class="why">Shows how KV-cache eviction silently drops what agents need later — and offers a cheap way to measure what's actually accessible.</p>
+      <p class="micro">Reliability under extreme performance optimization</p>
+    </div>
+
+    <div class="asset caution">
+      <span class="alabel">Critical edge</span>
+      <p class="edge">Baselines were re-implemented in MEMENTO's cache accounting, it trails H2O on Qwen3-8B (34.2% vs 35.1% on τ²-bench retail), and headline numbers rest on single-seed runs.</p>
+      <p class="micro">Adapted baselines · seed 42 only · 30B models only</p>
+    </div>
+
+  </section>
+
+  <!-- ============ BODY GRID ============ -->
+  <section class="body-grid">
+
+    <!-- METHODOLOGY -->
+    <article class="card method">
+      <h2>How it works</h2>
+      <p class="idea">Retention should follow <b>accessibility</b> — will future queries attend to this entry? — not how important it looks at eviction time. Building on the available ≠ accessible distinction (Tulving &amp; Pearlstone, 1966), the paper argues a one-shot attention spike can push out entries later turns keep reading, and eviction is irreversible.</p>
+      <ol class="steps">
+        <li>
+          <b>Chunk</b>
+          <p>Completed context enters the cache in 128-token chunks (FIFO). The protected prefix and the newest 256 entries are never evicted.</p>
+        </li>
+        <li>
+          <b>Reread while decoding</b>
+          <p>When a chunk reaches the queue head, its copies are appended and fed back through the same forward pass as the next real token — separate positions and masks, one extra token per step, <b>1+ε forwards</b>.</p>
+        </li>
+        <li>
+          <b>Credit → recall score</b>
+          <p>The reread's queries attend only up to the chunk's end. Each entry gets credit = max attention over those queries; its score is the running mean over every reread that has seen it.</p>
+        </li>
+        <li>
+          <b>Global top-K eviction</b>
+          <p>Every 128 tokens and each turn boundary, keep the global top-K across layers and KV heads. Discarded entries are never recomputed.</p>
+        </li>
+      </ol>
+      <p class="note"><b>Why it's cheap:</b> decoding is memory-bandwidth bound, so the extra token rides along — 7.7 ms p50 step vs 13.0 ms if the reread ran as a separate forward. <b>Theory:</b> reread queries act as witnesses for key-space retrieval cells; Theorem 1 is an explicitly <b>conditional</b> error bound, not universal dominance.</p>
+    </article>
+
+    <!-- RESULTS -->
+    <article class="card results">
+      <h2>Results</h2>
+
+      <div class="tblock">
+        <p class="tcap"><b>BrowseComp-Plus — Muse-Glimmer-30B</b> · accuracy %, 200 queries, M = 4,096 entries/head</p>
+        <div class="tw">
+          <table class="tbl">
+            <thead>
+              <tr><th>Method</th><th>Accuracy %</th></tr>
+            </thead>
+            <tbody data-group>
+              <tr class="ref"><td>Full cache (35,450 KV/head)</td><td class="barcell"><i class="fill" data-v="55.0"></i><span>55.0</span></td></tr>
+              <tr class="hl"><td>MEMENTO (4,157 KV/head)</td><td class="barcell"><i class="fill" data-v="51.0"></i><span>51.0</span></td></tr>
+              <tr><td>Expected Attention</td><td class="barcell"><i class="fill" data-v="37.5"></i><span>37.5</span></td></tr>
+              <tr><td>H2O</td><td class="barcell"><i class="fill" data-v="32.5"></i><span>32.5</span></td></tr>
+              <tr><td>SnapKV</td><td class="barcell"><i class="fill" data-v="32.0"></i><span>32.0</span></td></tr>
+              <tr><td>RocketKV</td><td class="barcell"><i class="fill" data-v="20.5"></i><span>20.5</span></td></tr>
+              <tr><td>KeyDiff</td><td class="barcell"><i class="fill" data-v="11.5"></i><span>11.5</span></td></tr>
+              <tr><td>LagKV</td><td class="barcell"><i class="fill" data-v="9.0"></i><span>9.0</span></td></tr>
+              <tr><td>StreamingLLM</td><td class="barcell"><i class="fill" data-v="5.0"></i><span>5.0</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="tblock">
+        <p class="tcap"><b>Across benchmarks — Muse-Glimmer-30B</b> · MEMENTO vs full cache vs best baseline (EA = Expected Attention)</p>
+        <div class="tw">
+          <table class="tbl">
+            <thead>
+              <tr><th>Benchmark</th><th>MEMENTO</th><th>Full cache</th><th>Best baseline</th><th>Δ</th></tr>
+            </thead>
+            <tbody>
+              <tr class="hl"><td>BrowseComp-Plus</td><td class="num">51.0</td><td class="num">55.0</td><td class="num">37.5 EA</td><td class="num">+13.5</td></tr>
+              <tr class="hl"><td>SWE-bench Verified</td><td class="num">71.5</td><td class="num">73.5</td><td class="num">65.0 EA</td><td class="num">+6.5</td></tr>
+              <tr class="hl"><td>τ²-bench retail</td><td class="num">83.3</td><td class="num">83.3</td><td class="num">57.0 H2O</td><td class="num">+26.3</td></tr>
+              <tr class="hl"><td>τ²-bench telecom</td><td class="num">75.4</td><td class="num">92.1</td><td class="num">55.3 H2O</td><td class="num">+20.1</td></tr>
+              <tr class="hl"><td>τ²-bench banking</td><td class="num">18.6</td><td class="num">43.3</td><td class="num">17.5 H2O</td><td class="num">+1.1</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="tnote">τ²-bench is pass^1 (114 retail · 114 telecom · 97 banking tasks); SWE-bench Verified is resolved % of 200 instances at M = 8,192/head. Banking margins sit within noise.</p>
+      </div>
+
+      <div class="tblock">
+        <p class="tcap"><b>Serving at a 24 GiB cap — Qwen3-8B, one H200</b> · 28.7k-token requests, KV budget 0.63 GiB/request</p>
+        <div class="tw">
+          <table class="tbl">
+            <thead>
+              <tr><th>Configuration</th><th>Concurrent</th><th>Throughput</th><th>vs full</th></tr>
+            </thead>
+            <tbody>
+              <tr class="ref"><td>Full attention</td><td class="num">1</td><td class="num">178.3 tok/s</td><td class="num">1.00×</td></tr>
+              <tr class="hl"><td>MEMENTO</td><td class="num">6</td><td class="num">746.9 tok/s</td><td class="num">4.19×</td></tr>
+              <tr><td>StreamingLLM (no scoring, bound)</td><td class="num">—</td><td class="num">857.1 tok/s</td><td class="num">4.81×</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="tnote">Step p50 7.7 ms vs 6.6 ms for StreamingLLM; p99 13.4 ms vs 90.1 ms for whole-chunk-at-end rereading. Matched batch of 4: 22.2 vs 38.2 GiB (58% peak HBM), 1.02× per-request speed.</p>
+      </div>
+
+      <p class="aside-note"><b>Also on Qwen3.8-27B:</b> 48.5% BrowseComp-Plus (full 58.0%, H2O 38.5%) and 77.0% SWE-bench Verified (full 83.5%, FastKVzip 25.0%). Trained gates — FastKVzip 7.0–16.5% on BCP, DBTrimKV at best 47.0% with 100 in-domain rollouts — remain far behind. <b>On Qwen3-8B the method does not lead</b> (see Critical edge).</p>
+    </article>
+
+    <!-- DIAGNOSTICS -->
+    <article class="card span2 diag-card">
+      <h2>Evidence — why it works</h2>
+      <div class="diag-grid">
+
+        <div class="dgroup" data-group>
+          <h3>Overlap with future-attention oracle <span>Muse · M = 4,096 · % of oracle-kept KV</span></h3>
+          <div class="diag-row hl"><span class="dname">MEMENTO</span><span class="dtrack"><i data-v="56.1"></i></span><span class="dval">56.1</span></div>
+          <div class="diag-row"><span class="dname">SnapKV</span><span class="dtrack"><i data-v="54.1"></i></span><span class="dval">54.1</span></div>
+          <div class="diag-row"><span class="dname">H2O</span><span class="dtrack"><i data-v="51.2"></i></span><span class="dval">51.2</span></div>
+          <div class="diag-row"><span class="dname">Random</span><span class="dtrack"><i data-v="29.0"></i></span><span class="dval">29.0</span></div>
+          <div class="diag-row"><span class="dname">KeyDiff</span><span class="dtrack"><i data-v="21.5"></i></span><span class="dval">21.5</span></div>
+          <p class="dfoot">Static KeyDiff scores below random; the request-level oracle is 88.5%.</p>
+        </div>
+
+        <div class="dgroup" data-group>
+          <h3>Still kept 8 turns after eviction <span>kept rate k = 8 · %</span></h3>
+          <div class="diag-row hl"><span class="dname">MEMENTO</span><span class="dtrack"><i data-v="78.0"></i></span><span class="dval">78.0</span></div>
+          <div class="diag-row"><span class="dname">Next-request oracle</span><span class="dtrack"><i data-v="69.3"></i></span><span class="dval">69.3</span></div>
+          <div class="diag-row"><span class="dname">SnapKV</span><span class="dtrack"><i data-v="67.9"></i></span><span class="dval">67.9</span></div>
+          <p class="dfoot">Over 1,309 boundaries the whole-trajectory oracle overlap is 60.6% vs SnapKV 54.0% and H2O 55.6%.</p>
+        </div>
+
+        <div class="dgroup" data-group>
+          <h3>Attention mass on kept KV <span>full-cache run · BrowseComp-Plus · %</span></h3>
+          <div class="diag-row hl"><span class="dname">MEMENTO</span><span class="dtrack"><i data-v="65.1"></i></span><span class="dval">65.1</span></div>
+          <div class="diag-row"><span class="dname">SnapKV</span><span class="dtrack"><i data-v="63.8"></i></span><span class="dval">63.8</span></div>
+          <div class="diag-row"><span class="dname">H2O</span><span class="dtrack"><i data-v="61.5"></i></span><span class="dval">61.5</span></div>
+          <p class="dfoot">StreamingLLM / KeyDiff / LagKV: 19.8–33.2%. Averaging later rereads is the active ingredient — own-chunk-only drops to 12.0% on BCP.</p>
+        </div>
+
+      </div>
+    </article>
+
+    <!-- STRENGTHS / LIMITATIONS -->
+    <div class="two-col">
+
+      <article class="card strengths">
+        <h2>Strengths</h2>
+        <ul class="blist">
+          <li><b>A sharp, falsifiable framing.</b> Availability vs accessibility, backed by oracle-referenced diagnostics that show why static (KeyDiff 21.5% &lt; random 29.0%) and current-query scores miss later turns.</li>
+          <li><b>Rereading as measurement.</b> Turns a hard future-accessibility prediction into an in-session signal, and interleaved scheduling makes it nearly free (87% of scoring-free StreamingLLM throughput).</li>
+          <li><b>Unusually complete ablations.</b> 8 merge rules, per-head vs global allocation, budget sweep to full-cache parity, block size, window, reader-vs-writer attention, trained gates.</li>
+          <li><b>Controlled baseline treatment.</b> All methods run end-to-end at the same budget and prefix; the margin survives fixed per-head budgets and giving baselines MEMENTO's own merge rule.</li>
+          <li><b>Real systems work in vLLM.</b> Per-KV-head paging, paired-mask FlashAttention-3 decode, credit recomputation kernel, CUDA graphs — with latency percentiles reported.</li>
+          <li><b>Honest theory.</b> Theorem 1 states its own scope (conditional on π, Δ, ε_D) instead of claiming universal dominance.</li>
+        </ul>
+      </article>
+
+      <article class="card limits">
+        <h2>Limitations</h2>
+        <ul class="blist">
+          <li><b>Does not generalize to the small model.</b> Qwen3-8B trails H2O (34.2 vs 35.1 retail) and Expected Attention (16.7 vs 23.7 telecom), and is within noise on SWE-bench.</li>
+          <li><b>Baselines adapted to the paper's accounting.</b> H2O, SnapKV and RocketKV run on MEMENTO's cache and eviction instants; RocketKV's second stage is inert — not their released recipes.</li>
+          <li><b>Closest competitor missing.</b> KVzip itself (training-free, one-shot) is not evaluated end-to-end; only its trained successor FastKVzip appears.</li>
+          <li><b>Single seed, single trial.</b> Seed 42 runs; confidence intervals only on BrowseComp-Plus (±~6.9 pp); banking gaps within noise.</li>
+          <li><b>Architecture-specific harness.</b> Sliding-window layers (Muse, 39) and Gated DeltaNet layers (Qwen3.8-27B, 48) need bespoke state retention; Qwen3-8B needs text-fenced tool calls.</li>
+          <li><b>Not entirely free.</b> 0.92× single-request speed at 24 GiB, 6.3–8.2 min scoring per query in ablations, and throughput measured on synthetic single-turn requests rather than full agent sessions.</li>
+        </ul>
+      </article>
+
+    </div>
+
+    <!-- QUESTIONS -->
+    <article class="card span2 qcard">
+      <h2>Open questions</h2>
+      <ul class="qgrid">
+        <li>Can rereading combine with trained gates such as FastKVzip / DBTrimKV — gate first, reread only to re-score — to cut the overhead further?</li>
+        <li>Does the reread score depend on sampling temperature or teacher-forcing? Do shorter rereads or extreme block sizes (B = 16 vs 1024) keep the gain?</li>
+        <li>Can a reread be shared across requests in a batch, or piggyback on the extra forwards speculative decoding already runs?</li>
+        <li>Does the pattern hold on 70B+ dense or MoE models, and on multimodal agent contexts such as screenshots?</li>
+        <li>Head-to-head with KVzip's one-shot reconstruction: how much does averaging later rereads matter over a single witness, and how much rides on B0 = 2048?</li>
+        <li>Is the 1+ε overhead robust in compute-bound decode — large batch, small budget, short context — and what is the energy cost in disaggregated serving?</li>
+      </ul>
+    </article>
+
+  </section>
+
+  <footer class="foot">
+    <a href="./index.html">↩ Today's digest</a>
+    <span>Generated from the paper's markdown summary · not browser-verified</span>
+    <a href="./2612.10360.md">↗ Markdown source</a>
+  </footer>
+
+</main>
+
+<script>
+(function(){
+  var groups = document.querySelectorAll('[data-group]');
+  for(var i = 0; i < groups.length; i++){
+    var g = groups[i];
+    var els = Array.prototype.slice.call(g.querySelectorAll('[data-v]'));
+    if(!els.length) continue;
+    var max = 0;
+    for(var j = 0; j < els.length; j++){
+      var v = parseFloat(els[j].getAttribute('data-v')) || 0;
+      if(v > max) max = v;
+    }
+    if(!max) continue;
+    for(var k = 0; k < els.length; k++){
+      var val = parseFloat(els[k].getAttribute('data-v')) || 0;
+      els[k].style.setProperty('--pct', (val / max).toFixed(3));
+    }
+  }
+})();
+</script>
+
+</body>
+</html>
